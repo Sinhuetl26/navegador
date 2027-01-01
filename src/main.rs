@@ -1,3 +1,5 @@
+mod updater;
+
 use adblock::{lists::{FilterSet, ParseOptions}, request::Request, Engine};
 use std::{fs, path::PathBuf, rc::Rc};
 use webview2_com::{
@@ -9,7 +11,7 @@ use tao::{
     dpi::LogicalSize,
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy},
-    window::{Window, WindowBuilder},
+    window::{Icon, Window, WindowBuilder},
 };
 use wry::{
     dpi::{PhysicalPosition, PhysicalSize},
@@ -38,6 +40,7 @@ button:hover{background:#3a3e48}
 <button id="rec">⟳</button>
 <input id="url" list="sug" spellcheck="false" placeholder="Busca o escribe una dirección"><datalist id="sug"></datalist>
 <button data-m="marcar" id="star" title="Marcador">☆</button>
+<button data-m="actualizar" id="actualizar" title="Buscar actualizaciones">⇧</button>
 <button id="borrar" title="Borrar historial, caché y cookies">🗑</button>
 </div>
 <script>
@@ -80,6 +83,10 @@ function soltar(e,cancelado){
 addEventListener('pointerup',e=>soltar(e,false));
 addEventListener('pointercancel',e=>soltar(e,true));
 function sugerir(l){$('sug').replaceChildren(...l.map(([u,t])=>new Option(t,u)))}
+function actualizacionDisponible(v){$('actualizar').disabled=false;$('actualizar').textContent='⇧';if(confirm('Hay una versión '+v+'. ¿Iniciar su instalación ahora?'))send('instalar')}
+function actualizacionNoDisponible(){$('actualizar').disabled=false;$('actualizar').textContent='⇧';alert('Ya tienes la versión más reciente.')}
+function errorActualizacion(m){$('actualizar').disabled=false;$('actualizar').textContent='⇧';alert('No se pudo comprobar o preparar la actualización: '+m)}
+function buscandoActualizaciones(){$('actualizar').disabled=true;$('actualizar').textContent='…'}
 function enfocar(){url.focus();url.select()}
 document.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>send(b.dataset.m));
 $('rec').onclick=()=>send(cargando?'detener':'recargar');
@@ -101,6 +108,7 @@ enum Evento {
     Carga(usize, bool, String),
     Titulo(usize, String),
     Nueva(String),
+    Actualizacion(Result<Option<updater::PendingUpdate>, String>),
 }
 
 struct Pestana {
@@ -386,10 +394,37 @@ fn cadena_js(texto: &str) -> String {
     salida
 }
 
+fn icono_ventana() -> Result<Icon, Box<dyn std::error::Error>> {
+    const LADO: u32 = 32;
+    let mut rgba = Vec::with_capacity((LADO * LADO * 4) as usize);
+    for y in 0..LADO {
+        for x in 0..LADO {
+            let dx = x as f32 - 15.5;
+            let dy = y as f32 - 15.5;
+            let radio = (dx * dx + dy * dy).sqrt();
+            let dentro = radio <= 14.0;
+            let linea = dentro
+                && (dx.abs() < 1.0
+                    || (dy.abs() < 1.0 && radio < 13.0)
+                    || ((dx.abs() - 6.0).abs() < 1.0 && radio < 12.0));
+            let color = if !dentro {
+                [0, 0, 0, 0]
+            } else if linea {
+                [245, 248, 255, 255]
+            } else {
+                [201, 126, 42, 255]
+            };
+            rgba.extend_from_slice(&color);
+        }
+    }
+    Ok(Icon::from_rgba(rgba, LADO, LADO)?)
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let event_loop = EventLoopBuilder::<Evento>::with_user_event().build();
     let window = WindowBuilder::new()
         .with_title("Navegador")
+        .with_window_icon(Some(icono_ventana()?))
         .with_inner_size(LogicalSize::new(1100.0, 750.0))
         .build(&event_loop)?;
     let proxy = event_loop.create_proxy();
@@ -429,6 +464,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut cerradas: Vec<String> = Vec::new();
     let mut barra_visible = true;
     let mut minimizada = window.is_minimized();
+    let mut actualizacion_pendiente = None;
     asegurar_vista(&mut pestanas, activa, &window, &proxy, &motor, &entorno);
     for (i, t) in pestanas.iter_mut().enumerate() {
         if let Some(v) = &t.vista {
@@ -443,10 +479,35 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut sugerencias = false;
         let mut refrescar = false;
         let mut guardar_sesion = false;
+        let mut iniciar_actualizacion = false;
         match event {
             Event::UserEvent(Evento::Nueva(u)) => {
                 abrir = Some(u);
                 refrescar = true;
+            }
+            Event::UserEvent(Evento::Actualizacion(resultado)) => {
+                match resultado {
+                    Ok(Some(update)) => {
+                        let version = update.version.clone();
+                        actualizacion_pendiente = Some(update);
+                        let _ = barra.evaluate_script(&format!(
+                            "actualizacionDisponible({})",
+                            cadena_js(&version)
+                        ));
+                    }
+                    Ok(None) => {
+                        actualizacion_pendiente = None;
+                        let _ = barra.evaluate_script("actualizacionNoDisponible()");
+                    }
+                    Err(error) => {
+                        actualizacion_pendiente = None;
+                        let _ = barra.evaluate_script(&format!(
+                            "errorActualizacion({})",
+                            cadena_js(&error)
+                        ));
+                    }
+                }
+                return;
             }
             Event::UserEvent(Evento::Carga(id, cargando, u)) => {
                 if let Some(t) = pestanas.iter_mut().find(|t| t.id == id) {
@@ -502,6 +563,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "nueva" | "k:t" => abrir = Some(INICIO.into()),
                     "k:T" => abrir = cerradas.pop(),
                     "k:w" => cerrar = Some(t.id),
+                    "actualizar" => {
+                        let _ = barra.evaluate_script("buscandoActualizaciones()");
+                        let proxy = proxy.clone();
+                        std::thread::spawn(move || {
+                            let resultado =
+                                updater::download_latest().map_err(|error| error.to_string());
+                            let _ = proxy.send_event(Evento::Actualizacion(resultado));
+                        });
+                    }
+                    "instalar" => iniciar_actualizacion = true,
                     "atras" => if let Some(v) = &t.vista { let _ = unsafe { v.webview().GoBack() }; },
                     "adelante" => if let Some(v) = &t.vista { let _ = unsafe { v.webview().GoForward() }; },
                     "detener" => if let Some(v) = &t.vista { let _ = unsafe { v.webview().Stop() }; },
@@ -564,6 +635,30 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return;
             }
             _ => return,
+        }
+        if iniciar_actualizacion {
+            if let Some(update) = actualizacion_pendiente.take() {
+                if let Err(error) = updater::verify_pending(&update) {
+                    let _ = barra.evaluate_script(&format!(
+                        "errorActualizacion({})",
+                        cadena_js(&error.to_string())
+                    ));
+                    return;
+                }
+                match std::process::Command::new(&update.installer_path).spawn() {
+                    Ok(_) => {
+                        *control_flow = ControlFlow::Exit;
+                        return;
+                    }
+                    Err(error) => {
+                        let _ = barra.evaluate_script(&format!(
+                            "errorActualizacion({})",
+                            cadena_js(&format!("No se pudo iniciar el instalador: {error}"))
+                        ));
+                        return;
+                    }
+                }
+            }
         }
         if let Some(i) = cerrar.and_then(|id| pestanas.iter().position(|t| t.id == id)) {
             cerradas.push(pestanas.remove(i).url);

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+    Name="Navegador"
+    Manufacturer="Sinhuetl26"
+    Version="$(var.AppVersion)"
+    UpgradeCode="{30DF56B6-98DF-4B63-BA15-A3CE04EF8501}"
+    Scope="perMachine">
+    <MajorUpgrade DowngradeErrorMessage="Ya hay instalada una versión más reciente de Navegador." />
+    <MediaTemplate EmbedCab="yes" />
+    <Icon Id="NavegadorIcon" SourceFile="$(var.ProjectRoot)\assets\navegador.ico" />
+    <Property Id="ARPPRODUCTICON" Value="NavegadorIcon" />
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Navegador">
+        <Component Id="NavegadorExe" Guid="*">
+          <File Source="$(var.ProjectRoot)\target\release\navegador.exe" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+    <Feature Id="MainFeature" Title="Navegador" Level="1">
+      <ComponentRef Id="NavegadorExe" />
+    </Feature>
+  </Package>
+</Wix>

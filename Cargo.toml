@@ -2,10 +2,18 @@
 name = "navegador"
 version = "0.1.0"
 edition = "2024"
+license = "GPL-3.0-or-later"
 
 [dependencies]
 adblock = "0.14.0"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+semver = "1"
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
 tao = "=0.38.1"
 webview2-com = "=0.39.1"
 windows = "=0.62.2"
 wry = "=0.58.3"
+
+[build-dependencies]
+winres = "0.1"

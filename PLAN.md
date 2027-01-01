@@ -21,4 +21,9 @@ Objetivo: navegador para Windows, rápido y ligero, en Rust con wry y tao.
 - [x] Suspender las pestañas inactivas para ahorrar RAM (incluido en la optimización anterior)
 - [ ] Indicador de HTTPS y avisos claros de error
 - [ ] Control de permisos de cámara, micrófono y ubicación
-- [ ] Icono, ajustes, modo claro u oscuro e instalador
+- [x] Icono de aplicación y metadatos de Windows
+- [ ] Ajustes y modo claro u oscuro
+- [x] Instaladores de Windows Inno Setup y WiX con instalación de WebView2 Runtime
+- [x] Actualizaciones desde GitHub Releases con comprobación SHA-256 y confirmación antes de instalar
+- [x] Workflows de CI y publicación de releases de Windows
+- [x] Documentación inicial de privacidad, licencia y notas de versión

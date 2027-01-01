@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:bal="http://wixtoolset.org/schemas/v4/wxs/bal"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+  <Bundle
+    Name="Navegador"
+    Manufacturer="Sinhuetl26"
+    Version="$(var.AppVersion)"
+    UpgradeCode="{68F3D296-1CA7-4FA7-8CD3-533DC305F6A2}">
+    <util:RegistrySearch
+      Id="WebView2MachineRuntime64"
+      Root="HKLM"
+      Key="SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+      Value="pv"
+      Variable="WebView2MachineRuntime64"
+      Result="value"
+      Bitness="always64" />
+    <util:RegistrySearch
+      Id="WebView2MachineRuntime32"
+      Root="HKLM"
+      Key="SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+      Value="pv"
+      Variable="WebView2MachineRuntime32"
+      Result="value"
+      Bitness="always32" />
+    <util:RegistrySearch
+      Id="WebView2UserRuntime64"
+      Root="HKCU"
+      Key="SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+      Value="pv"
+      Variable="WebView2UserRuntime64"
+      Result="value"
+      Bitness="always64" />
+    <util:RegistrySearch
+      Id="WebView2UserRuntime32"
+      Root="HKCU"
+      Key="SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+      Value="pv"
+      Variable="WebView2UserRuntime32"
+      Result="value"
+      Bitness="always32" />
+    <BootstrapperApplication>
+      <bal:WixStandardBootstrapperApplication
+        Theme="hyperlinkLicense"
+        LicenseUrl="https://www.gnu.org/licenses/gpl-3.0.html" />
+    </BootstrapperApplication>
+    <Chain>
+      <ExePackage
+        Id="WebView2Runtime"
+        SourceFile="$(var.WebView2Bootstrapper)"
+        InstallArguments="/silent /install"
+        Permanent="yes"
+        DetectCondition="WebView2MachineRuntime64 >= v1.0.0.0 OR WebView2MachineRuntime32 >= v1.0.0.0 OR WebView2UserRuntime64 >= v1.0.0.0 OR WebView2UserRuntime32 >= v1.0.0.0"
+        Vital="yes" />
+      <MsiPackage
+        Id="NavegadorMsi"
+        SourceFile="$(var.MsiPath)"
+        Vital="yes" />
+    </Chain>
+  </Bundle>
+</Wix>
