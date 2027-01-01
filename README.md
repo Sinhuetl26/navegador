@@ -4,7 +4,7 @@ Navegador ligero para Windows, escrito en Rust y basado en Microsoft Edge WebVie
 
 ## Descargar
 
-La versión **0.1.0** está disponible en [GitHub Releases](https://github.com/Sinhuetl26/navegador/releases/tag/v0.1.0). Descarga `Navegador-Setup-0.1.0.exe` y ejecútalo.
+La versión **0.1.1** está disponible en [GitHub Releases](https://github.com/Sinhuetl26/navegador/releases/tag/v0.1.1). Descarga `Navegador-Setup-0.1.1.exe` y ejecútalo.
 
 ## Funciones
 
