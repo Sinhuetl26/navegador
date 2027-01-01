@@ -1,5 +1,9 @@
 # Notas de versión
 
+## 0.1.1
+
+- Se corrigió el fallo de inicio al instalar en `Program Files`: WebView2 ahora guarda su perfil en `%LOCALAPPDATA%\Navegador\WebView2`.
+
 ## 0.1.0
 
 - Navegación por pestañas con historial, marcadores y restauración de sesión local.

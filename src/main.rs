@@ -15,7 +15,7 @@ use tao::{
 };
 use wry::{
     dpi::{PhysicalPosition, PhysicalSize},
-    MemoryUsageLevel, NewWindowResponse, PageLoadEvent, Rect, WebView, WebViewBuilder,
+    MemoryUsageLevel, NewWindowResponse, PageLoadEvent, Rect, WebContext, WebView, WebViewBuilder,
     WebViewBuilderExtWindows, WebViewExtWindows,
 };
 
@@ -429,7 +429,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .build(&event_loop)?;
     let proxy = event_loop.create_proxy();
     let p = proxy.clone();
-    let barra = WebViewBuilder::new()
+    // WebView2's default data directory is not writable when installed in Program Files.
+    let webview_data_dir = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "LOCALAPPDATA no está definida como una ruta absoluta",
+            )
+        })?
+        .join("Navegador")
+        .join("WebView2");
+    fs::create_dir_all(&webview_data_dir)?;
+    let mut web_context = WebContext::new(Some(webview_data_dir));
+    let barra = WebViewBuilder::new_with_web_context(&mut web_context)
         .with_html(BARRA)
         .with_bounds(areas(&window).0)
         .with_ipc_handler(move |m| {

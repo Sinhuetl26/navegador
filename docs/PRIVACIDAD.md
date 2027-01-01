@@ -4,7 +4,7 @@ Navegador no incluye telemetría, analítica ni sincronización de cuentas. La n
 
 ## Datos guardados localmente
 
-El navegador guarda historial, marcadores y pestañas abiertas en `%APPDATA%\Navegador` (`historial.txt`, `marcadores.txt` y `sesion.txt`). Las listas de filtros personalizadas también se leen de `%APPDATA%\Navegador\filtros`. Las cookies, la caché y el almacenamiento de los sitios los administra WebView2 en su perfil local. El botón de borrar solicita a WebView2 que elimine los datos de navegación y borra el historial guardado por la aplicación; no elimina los marcadores ni las pestañas de la sesión.
+El navegador guarda historial, marcadores y pestañas abiertas en `%APPDATA%\Navegador` (`historial.txt`, `marcadores.txt` y `sesion.txt`). Las listas de filtros personalizadas también se leen de `%APPDATA%\Navegador\filtros`. Las cookies, la caché y el almacenamiento de los sitios los administra WebView2 en `%LOCALAPPDATA%\Navegador\WebView2`. El botón de borrar solicita a WebView2 que elimine los datos de navegación y borra el historial guardado por la aplicación; no elimina los marcadores ni las pestañas de la sesión.
 
 ## Conexiones de red
 
