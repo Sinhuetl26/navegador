@@ -1,7 +1,10 @@
 use adblock::{lists::{FilterSet, ParseOptions}, request::Request, Engine};
 use std::{fs, path::PathBuf, rc::Rc};
-use webview2_com::{take_pwstr, Microsoft::Web::WebView2::Win32::*, WebResourceRequestedEventHandler};
-use windows::core::{w, PWSTR};
+use webview2_com::{
+    take_pwstr, Microsoft::Web::WebView2::Win32::*, TrySuspendCompletedHandler,
+    WebResourceRequestedEventHandler,
+};
+use windows::core::{w, Interface, PWSTR};
 use tao::{
     dpi::LogicalSize,
     event::{Event, WindowEvent},
@@ -10,7 +13,8 @@ use tao::{
 };
 use wry::{
     dpi::{PhysicalPosition, PhysicalSize},
-    NewWindowResponse, PageLoadEvent, Rect, WebView, WebViewBuilder, WebViewExtWindows,
+    MemoryUsageLevel, NewWindowResponse, PageLoadEvent, Rect, WebView, WebViewBuilder,
+    WebViewBuilderExtWindows, WebViewExtWindows,
 };
 
 const BARRA: &str = r#"<!doctype html><meta charset="utf-8">
@@ -101,10 +105,42 @@ enum Evento {
 
 struct Pestana {
     id: usize,
-    vista: WebView,
+    vista: Option<WebView>,
     url: String,
     titulo: String,
     cargando: bool,
+    visible: bool,
+    fallo: bool,
+}
+
+// Pide a WebView2 que reduzca memoria y suspenda la vista (debe estar oculta).
+fn suspender(vista: &WebView) {
+    let _ = vista.set_memory_usage_level(MemoryUsageLevel::Low);
+    if let Ok(w3) = vista.webview().cast::<ICoreWebView2_3>() {
+        let manejador = TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(())));
+        // SAFETY: mismo hilo que creó el WebView.
+        let _ = unsafe { w3.TrySuspend(&manejador) };
+    }
+}
+
+// Muestra u oculta una vista. Al ocultarla baja su consumo y la suspende si WebView2 lo permite;
+// al mostrarla la reanuda antes de hacerla visible.
+fn visibilidad(vista: &WebView, visible: bool, estado: &mut bool) {
+    if *estado == visible {
+        return;
+    }
+    *estado = visible;
+    if visible {
+        if let Ok(w3) = vista.webview().cast::<ICoreWebView2_3>() {
+            // SAFETY: mismo hilo que creó el WebView.
+            let _ = unsafe { w3.Resume() };
+        }
+        let _ = vista.set_visible(true);
+        let _ = vista.set_memory_usage_level(MemoryUsageLevel::Normal);
+    } else {
+        let _ = vista.set_visible(false);
+        suspender(vista);
+    }
 }
 
 fn reordenar(pestanas: &mut Vec<Pestana>, activa: &mut usize, id: usize, pos: usize) {
@@ -133,19 +169,30 @@ fn areas(window: &Window) -> (Rect, Rect) {
     (barra, pagina)
 }
 
-// Lee todas las listas .txt de %APPDATA%\Navegador\filtros.
+// Lee las listas .txt de %APPDATA%\Navegador\filtros. Si no hay ninguna, usa las listas base incluidas.
 fn cargar_filtros() -> Engine {
     let mut reglas = FilterSet::new(false);
     let dir = carpeta().join("filtros");
     let _ = fs::create_dir_all(&dir);
     let mut listas = 0;
     for archivo in fs::read_dir(dir).into_iter().flatten().flatten() {
-        if let Ok(texto) = fs::read_to_string(archivo.path()) {
+        let ruta = archivo.path();
+        if ruta.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("txt")) != Some(true) {
+            continue;
+        }
+        if let Ok(texto) = fs::read_to_string(ruta) {
             reglas.add_filter_list(texto, ParseOptions::default());
             listas += 1;
         }
     }
-    println!("Bloqueador: {listas} listas cargadas");
+    if listas == 0 {
+        reglas.add_filter_list(include_str!("../filtros/easylist.txt").to_string(), ParseOptions::default());
+        reglas.add_filter_list(include_str!("../filtros/easyprivacy.txt").to_string(), ParseOptions::default());
+        listas = 2;
+        println!("Bloqueador: usando listas base incluidas ({listas})");
+    } else {
+        println!("Bloqueador: {listas} listas cargadas");
+    }
     Engine::new_with_filter_set(reglas)
 }
 
@@ -164,6 +211,10 @@ fn bloquear(vista: &WebView, motor: Rc<Engine>) -> windows::core::Result<()> {
             let metodo = take_pwstr(metodo).to_lowercase();
             origen.Source(&mut fuente)?;
             let (url, fuente) = (take_pwstr(url), take_pwstr(fuente));
+            // Solo tiene sentido analizar peticiones web; data:, blob:, etc. no se bloquean.
+            if !(url.starts_with("http://") || url.starts_with("https://")) {
+                return Ok(());
+            }
             let mut contexto = COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL;
             args.ResourceContext(&mut contexto)?;
             let tipo = match contexto {
@@ -194,12 +245,23 @@ fn bloquear(vista: &WebView, motor: Rc<Engine>) -> windows::core::Result<()> {
     }
 }
 
-fn crear(window: &Window, proxy: &EventLoopProxy<Evento>, motor: &Rc<Engine>, id: usize, url: &str) -> wry::Result<Pestana> {
+fn crear_vista(
+    window: &Window,
+    proxy: &EventLoopProxy<Evento>,
+    motor: &Rc<Engine>,
+    entorno: &ICoreWebView2Environment,
+    id: usize,
+    url: &str,
+) -> wry::Result<WebView> {
     let (p1, p2, p3, p4) = (proxy.clone(), proxy.clone(), proxy.clone(), proxy.clone());
     let vista = WebViewBuilder::new()
+        // Reutiliza el entorno de la barra: un solo proceso navegador, caché y cookies compartidos.
+        .with_environment(entorno.clone())
         .with_bounds(areas(window).1)
         .with_hotkeys_zoom(true)
         .with_initialization_script(ATAJOS)
+        // Filtra los anuncios de YouTube en la propia pagina, tambien dentro de iframes.
+        .with_initialization_script_for_main_only(include_str!("youtube.js"), false)
         // Las páginas no son de confianza: solo se aceptan atajos.
         .with_ipc_handler(move |m| {
             if let Some(k) = m.body().strip_prefix("k:") {
@@ -222,7 +284,35 @@ fn crear(window: &Window, proxy: &EventLoopProxy<Evento>, motor: &Rc<Engine>, id
         eprintln!("No se pudo activar el bloqueador: {e}");
     }
     vista.load_url(url)?;
-    Ok(Pestana { id, vista, url: url.to_string(), titulo: "Nueva pestaña".into(), cargando: false })
+    Ok(vista)
+}
+
+// Crea el WebView de una pestaña solo cuando se necesita (al restaurar, las inactivas esperan).
+fn asegurar_vista(
+    pestanas: &mut [Pestana],
+    i: usize,
+    window: &Window,
+    proxy: &EventLoopProxy<Evento>,
+    motor: &Rc<Engine>,
+    entorno: &ICoreWebView2Environment,
+) {
+    if pestanas[i].vista.is_some() || pestanas[i].fallo {
+        return;
+    }
+    let id = pestanas[i].id;
+    let url = pestanas[i].url.clone();
+    match crear_vista(window, proxy, motor, entorno, id, &url) {
+        Ok(vista) => {
+            let t = &mut pestanas[i];
+            t.vista = Some(vista);
+            t.visible = true;
+            t.cargando = false;
+        }
+        Err(e) => {
+            pestanas[i].fallo = true;
+            eprintln!("No se pudo abrir la pestaña: {e}");
+        }
+    }
 }
 
 fn carpeta() -> PathBuf {
@@ -312,22 +402,38 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
         .build_as_child(&window)?;
 
+    let entorno = barra.environment();
     let motor = Rc::new(cargar_filtros());
     let mut historial = leer("historial.txt");
     let mut marcadores = leer("marcadores.txt");
-    let mut sesion: Vec<String> = leer("sesion.txt").into_iter().map(|x| x.0).collect();
+    let mut sesion = leer("sesion.txt");
     if sesion.is_empty() {
-        sesion.push(INICIO.into());
+        sesion.push((INICIO.into(), "Nueva pestaña".into()));
     }
-    let mut pestanas = Vec::new();
-    for (id, url) in sesion.iter().enumerate() {
-        pestanas.push(crear(&window, &proxy, &motor, id, url)?);
-    }
+    // Las pestañas restauradas se crean sin WebView; solo la activa se carga al arrancar.
+    let mut pestanas: Vec<Pestana> = sesion
+        .into_iter()
+        .enumerate()
+        .map(|(id, (url, titulo))| Pestana {
+            id,
+            vista: None,
+            url,
+            titulo: if titulo.trim().is_empty() { "Nueva pestaña".into() } else { titulo },
+            cargando: false,
+            visible: false,
+            fallo: false,
+        })
+        .collect();
     let mut siguiente = pestanas.len();
     let mut activa = 0; // posición en la lista
     let mut cerradas: Vec<String> = Vec::new();
-    for (i, t) in pestanas.iter().enumerate() {
-        let _ = t.vista.set_visible(i == activa);
+    let mut barra_visible = true;
+    let mut minimizada = window.is_minimized();
+    asegurar_vista(&mut pestanas, activa, &window, &proxy, &motor, &entorno);
+    for (i, t) in pestanas.iter_mut().enumerate() {
+        if let Some(v) = &t.vista {
+            visibilidad(v, i == activa && !minimizada, &mut t.visible);
+        }
     }
 
     event_loop.run(move |event, _, control_flow| {
@@ -335,12 +441,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut abrir: Option<String> = None;
         let mut cerrar: Option<usize> = None;
         let mut sugerencias = false;
+        let mut refrescar = false;
+        let mut guardar_sesion = false;
         match event {
-            Event::UserEvent(Evento::Nueva(u)) => abrir = Some(u),
+            Event::UserEvent(Evento::Nueva(u)) => {
+                abrir = Some(u);
+                refrescar = true;
+            }
             Event::UserEvent(Evento::Carga(id, cargando, u)) => {
                 if let Some(t) = pestanas.iter_mut().find(|t| t.id == id) {
                     t.cargando = cargando;
-                    t.url = u.clone();
+                    if t.url != u {
+                        t.url = u.clone();
+                        guardar_sesion = true;
+                    }
+                    refrescar = true;
+                    if !cargando && !t.visible {
+                        // Si la suspensión falló mientras cargaba, se reintenta al terminar.
+                        if let Some(v) = &t.vista {
+                            suspender(v);
+                        }
+                    }
                     if !cargando && u.starts_with("http") {
                         historial.retain(|h| h.0 != u);
                         historial.insert(0, (u, t.titulo.clone()));
@@ -352,20 +473,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             Event::UserEvent(Evento::Titulo(id, titulo)) => {
                 if let Some(t) = pestanas.iter_mut().find(|t| t.id == id) {
-                    t.titulo = titulo;
+                    if t.titulo != titulo {
+                        t.titulo = titulo;
+                        refrescar = true;
+                        guardar_sesion = true;
+                    }
                 }
             }
-            Event::UserEvent(Evento::Atajo(id, k)) if pestanas[activa].id == id => match k.as_str() {
-                "t" => abrir = Some(INICIO.into()),
-                "T" => abrir = cerradas.pop(),
-                "w" => cerrar = Some(id),
-                "l" => {
-                    let _ = barra.focus();
-                    let _ = barra.evaluate_script("enfocar()");
+            Event::UserEvent(Evento::Atajo(id, k)) if pestanas[activa].id == id => {
+                refrescar = true;
+                match k.as_str() {
+                    "t" => abrir = Some(INICIO.into()),
+                    "T" => abrir = cerradas.pop(),
+                    "w" => cerrar = Some(id),
+                    "l" => {
+                        let _ = barra.focus();
+                        let _ = barra.evaluate_script("enfocar()");
+                    }
+                    _ => {}
                 }
-                _ => {}
-            },
+            }
             Event::UserEvent(Evento::Barra(m)) => {
+                refrescar = true;
                 let t = &pestanas[activa];
                 // SAFETY (GoBack, GoForward, Stop): mismo hilo que creó el WebView.
                 match m.as_str() {
@@ -373,10 +502,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "nueva" | "k:t" => abrir = Some(INICIO.into()),
                     "k:T" => abrir = cerradas.pop(),
                     "k:w" => cerrar = Some(t.id),
-                    "atras" => { let _ = unsafe { t.vista.webview().GoBack() }; }
-                    "adelante" => { let _ = unsafe { t.vista.webview().GoForward() }; }
-                    "detener" => { let _ = unsafe { t.vista.webview().Stop() }; }
-                    "recargar" => { let _ = t.vista.reload(); }
+                    "atras" => if let Some(v) = &t.vista { let _ = unsafe { v.webview().GoBack() }; },
+                    "adelante" => if let Some(v) = &t.vista { let _ = unsafe { v.webview().GoForward() }; },
+                    "detener" => if let Some(v) = &t.vista { let _ = unsafe { v.webview().Stop() }; },
+                    "recargar" => if let Some(v) = &t.vista { let _ = v.reload(); },
                     "marcar" => {
                         let antes = marcadores.len();
                         marcadores.retain(|x| x.0 != t.url);
@@ -387,7 +516,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         sugerencias = true;
                     }
                     "borrar" => {
-                        let _ = t.vista.clear_all_browsing_data();
+                        if let Some(v) = &t.vista { let _ = v.clear_all_browsing_data(); }
                         historial.clear();
                         guardar("historial.txt", &historial);
                         sugerencias = true;
@@ -398,23 +527,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         } else if let Some(id) = otro.strip_prefix("ver:").and_then(|x| x.parse::<usize>().ok()) {
                             if let Some(i) = pestanas.iter().position(|t| t.id == id) {
                                 activa = i;
+                                pestanas[i].fallo = false;
                             }
                         } else if let Some((id, pos)) = otro.strip_prefix("mover:").and_then(|x| x.split_once(':')) {
                             if let (Ok(id), Ok(pos)) = (id.parse::<usize>(), pos.parse::<usize>()) {
                                 reordenar(&mut pestanas, &mut activa, id, pos);
+                                guardar_sesion = true;
                             }
                         } else if let Some(u) = otro.strip_prefix("ir:").and_then(completar) {
-                            let _ = t.vista.load_url(&u);
-                            let _ = t.vista.focus();
+                            if let Some(v) = &t.vista {
+                                let _ = v.load_url(&u);
+                                let _ = v.focus();
+                            }
                         }
                     }
                 }
             }
             Event::WindowEvent { event: WindowEvent::Resized(_), .. } => {
-                let (a, b) = areas(&window);
-                let _ = barra.set_bounds(a);
-                for t in &pestanas {
-                    let _ = t.vista.set_bounds(b);
+                let ahora = window.is_minimized();
+                if ahora != minimizada {
+                    minimizada = ahora;
+                    refrescar = true;
+                }
+                if !ahora {
+                    let (a, b) = areas(&window);
+                    let _ = barra.set_bounds(a);
+                    for t in &pestanas {
+                        if let Some(v) = &t.vista {
+                            let _ = v.set_bounds(b);
+                        }
+                    }
                 }
             }
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
@@ -431,36 +573,80 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if pestanas.is_empty() {
                 abrir = Some(INICIO.into());
             }
+            guardar_sesion = true;
         }
         if let Some(u) = abrir {
-            match crear(&window, &proxy, &motor, siguiente, &u) {
-                Ok(t) => {
-                    pestanas.push(t);
-                    siguiente += 1;
-                    activa = pestanas.len() - 1;
-                }
-                Err(e) => eprintln!("No se pudo abrir la pestaña: {e}"),
-            }
+            pestanas.push(Pestana {
+                id: siguiente,
+                vista: None,
+                url: u,
+                titulo: "Nueva pestaña".into(),
+                cargando: false,
+                visible: false,
+                fallo: false,
+            });
+            siguiente += 1;
+            activa = pestanas.len() - 1;
+            guardar_sesion = true;
         }
         if pestanas.is_empty() {
             *control_flow = ControlFlow::Exit;
             return;
         }
-        for (i, t) in pestanas.iter().enumerate() {
-            let _ = t.vista.set_visible(i == activa);
+        asegurar_vista(&mut pestanas, activa, &window, &proxy, &motor, &entorno);
+        // La pestaña activa queda normal; las inactivas y todo al minimizar pasan a bajo consumo.
+        let ventana_visible = !minimizada;
+        visibilidad(&barra, ventana_visible, &mut barra_visible);
+        for (i, t) in pestanas.iter_mut().enumerate() {
+            if let Some(v) = &t.vista {
+                visibilidad(v, ventana_visible && i == activa, &mut t.visible);
+            }
         }
-        let abiertas: Vec<(String, String)> = pestanas.iter().map(|t| (t.url.clone(), t.titulo.clone())).collect();
-        guardar("sesion.txt", &abiertas);
-        let t = &pestanas[activa];
-        window.set_title(&format!("{} - Navegador", t.titulo));
-        let lista: Vec<String> = pestanas.iter().map(|t| format!("[{},{}]", t.id, cadena_js(&t.titulo))).collect();
-        let _ = barra.evaluate_script(&format!(
-            "pintar([{}],{},{},{},{})",
-            lista.join(","), t.id, cadena_js(&t.url), marcadores.iter().any(|x| x.0 == t.url), t.cargando
-        ));
+        if guardar_sesion {
+            let abiertas: Vec<(String, String)> = pestanas.iter().map(|t| (t.url.clone(), t.titulo.clone())).collect();
+            guardar("sesion.txt", &abiertas);
+        }
+        if refrescar {
+            let t = &pestanas[activa];
+            window.set_title(&format!("{} - Navegador", t.titulo));
+            let lista: Vec<String> = pestanas.iter().map(|t| format!("[{},{}]", t.id, cadena_js(&t.titulo))).collect();
+            let _ = barra.evaluate_script(&format!(
+                "pintar([{}],{},{},{},{})",
+                lista.join(","), t.id, cadena_js(&t.url), marcadores.iter().any(|x| x.0 == t.url), t.cargando
+            ));
+        }
         if sugerencias {
             let todo: Vec<_> = marcadores.iter().chain(historial.iter().take(100)).cloned().collect();
             let _ = barra.evaluate_script(&format!("sugerir({})", pares(&todo)));
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bloquea_anuncios_conocidos() {
+        let mut reglas = FilterSet::new(false);
+        reglas.add_filter_list(include_str!("../filtros/easylist.txt").to_string(), ParseOptions::default());
+        reglas.add_filter_list(include_str!("../filtros/easyprivacy.txt").to_string(), ParseOptions::default());
+        let motor = Engine::new_with_filter_set(reglas);
+        let anuncio = Request::new(
+            "https://www.youtube.com/youtubei/v1/player/ad_break?key=x",
+            "https://www.youtube.com/",
+            "xmlhttprequest",
+            "post",
+        )
+        .unwrap();
+        assert!(motor.check_network_request(&anuncio).should_block());
+        let normal = Request::new(
+            "https://www.youtube.com/watch?v=abc",
+            "https://www.youtube.com/",
+            "document",
+            "get",
+        )
+        .unwrap();
+        assert!(!motor.check_network_request(&normal).should_block());
+    }
 }
