@@ -1,5 +1,13 @@
 # Notas de versión
 
+## 0.1.3
+
+- Personalización de nueva pestaña con diez fondos, imágenes y vídeos locales y wallpapers compatibles con validación segura.
+- Corregido el tema claro en las vistas del navegador y en la página de nueva pestaña.
+- Favicons visibles en las pestañas y menú lateral para navegación y extensiones.
+- Gestor local de extensiones WebView2 con revisión de permisos, validación SHA-256 y confirmación antes de instalar.
+- Mejoras de privacidad y compatibilidad para la carga y reproducción de fondos.
+
 ## 0.1.2
 
 - Nueva pestaña local tipo speed-dial con buscador y accesos directos a Google, YouTube, TikTok, Gmail, GitHub y LinkedIn.

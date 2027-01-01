@@ -199,11 +199,13 @@ mod tests {
 
     #[test]
     fn rejects_malformed_hashes() {
-        assert!(parse_sha256_sidecar(
-            "not-a-hash  Navegador-Setup-1.2.3.exe",
-            "Navegador-Setup-1.2.3.exe"
-        )
-        .is_err());
+        assert!(
+            parse_sha256_sidecar(
+                "not-a-hash  Navegador-Setup-1.2.3.exe",
+                "Navegador-Setup-1.2.3.exe"
+            )
+            .is_err()
+        );
     }
 
     #[test]
