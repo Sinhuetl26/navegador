@@ -6,6 +6,7 @@ edition = "2024"
 [dependencies]
 adblock = "0.14.0"
 tao = "=0.38.1"
+ureq = "2.11"
 webview2-com = "=0.39.1"
 windows = "=0.62.2"
 wry = "=0.58.3"
