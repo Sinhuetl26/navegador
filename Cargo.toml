@@ -4,5 +4,8 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-tao = "0.38.1"
-wry = "0.58.3"
+adblock = "0.14.0"
+tao = "=0.38.1"
+webview2-com = "=0.39.1"
+windows = "=0.62.2"
+wry = "=0.58.3"

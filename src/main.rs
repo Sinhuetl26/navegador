@@ -1,66 +1,122 @@
+use adblock::{lists::{FilterSet, ParseOptions}, request::Request, Engine};
+use std::{fs, path::PathBuf, rc::Rc};
+use webview2_com::{take_pwstr, Microsoft::Web::WebView2::Win32::*, WebResourceRequestedEventHandler};
+use windows::core::{w, PWSTR};
 use tao::{
     dpi::LogicalSize,
     event::{Event, WindowEvent},
-    event_loop::{ControlFlow, EventLoopBuilder},
+    event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy},
     window::{Window, WindowBuilder},
 };
 use wry::{
     dpi::{PhysicalPosition, PhysicalSize},
-    PageLoadEvent, Rect, WebViewBuilder, WebViewExtWindows,
+    NewWindowResponse, PageLoadEvent, Rect, WebView, WebViewBuilder, WebViewExtWindows,
 };
 
-const BARRA: &str = r#"<!doctype html>
-<meta charset="utf-8">
-<body style="margin:0;padding:8px;background:#222;display:flex;gap:6px">
-<style>button{width:34px;height:32px;cursor:pointer}</style>
-<button onclick="enviar('atras')" title="Atrás">←</button>
-<button onclick="enviar('adelante')" title="Adelante">→</button>
-<button id="recargar" title="Recargar">⟳</button>
-<input id="url" spellcheck="false" placeholder="Busca o escribe una dirección"
- style="flex:1;min-width:0;height:32px;box-sizing:border-box;padding:0 10px">
+const BARRA: &str = r#"<!doctype html><meta charset="utf-8">
+<style>
+*{box-sizing:border-box;margin:0;font:13px 'Segoe UI',sans-serif;color:#e8eaed}
+body{background:#1b1d23;overflow:hidden;user-select:none}
+#tabs{display:flex;gap:4px;padding:6px 8px 0;height:38px}
+.t{display:flex;align-items:center;flex:0 1 200px;min-width:0;padding:0 4px 0 12px;border-radius:10px 10px 0 0}
+.t.a{background:#2b2e36}
+.t.arr{opacity:.5}
+.t span{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+button{border:0;background:none;border-radius:8px;min-width:30px;height:30px;cursor:pointer}
+button:hover{background:#3a3e48}
+#nav{display:flex;gap:4px;padding:6px 8px;background:#2b2e36;height:46px}
+#url{flex:1;min-width:0;height:32px;padding:0 16px;border:1px solid transparent;border-radius:16px;background:#1b1d23;outline:0}
+#url:focus{border-color:#7aa2f7}
+</style>
+<div id="tabs"></div>
+<div id="nav">
+<button data-m="atras" title="Atrás">←</button><button data-m="adelante" title="Adelante">→</button>
+<button id="rec">⟳</button>
+<input id="url" list="sug" spellcheck="false" placeholder="Busca o escribe una dirección"><datalist id="sug"></datalist>
+<button data-m="marcar" id="star" title="Marcador">☆</button>
+<button id="borrar" title="Borrar historial, caché y cookies">🗑</button>
+</div>
 <script>
-const url = document.getElementById('url');
-const boton = document.getElementById('recargar');
-let cargando = false;
-function enviar(m) { window.ipc.postMessage(m); }
-function estado(c) {
-  cargando = c;
-  boton.textContent = c ? '✕' : '⟳';
-  boton.title = c ? 'Detener' : 'Recargar';
+const $=id=>document.getElementById(id), url=$('url'), send=m=>window.ipc.postMessage(m);
+let cargando=false, seguro=0, arrastre=null, pendiente=null, evitarClickHasta=0;
+function boton(txt,m){const b=document.createElement('button');b.textContent=txt;b.onclick=e=>{e.stopPropagation();send(m)};return b}
+function pintar(tabs,activa,dir,marcado,carga){
+ if(arrastre){pendiente=[tabs,activa,dir,marcado,carga];return}
+ $('tabs').replaceChildren(...tabs.map(([id,t])=>{const d=document.createElement('div');d.className='t'+(id===activa?' a':'');d.dataset.id=id;
+  const s=document.createElement('span');s.textContent=t;d.append(s,boton('×','cerrar:'+id));
+  d.onclick=()=>{if(Date.now()<evitarClickHasta)return;send('ver:'+id)};
+  d.onpointerdown=e=>{if(e.button!==0||e.target.closest('button'))return;arrastre={id,d,iniX:e.clientX,movido:false}};
+  return d}),boton('+','nueva'));
+ if(document.activeElement!==url)url.value=dir;
+ $('star').textContent=marcado?'★':'☆';cargando=carga;$('rec').textContent=carga?'✕':'⟳';pendiente=null;
 }
-function ponerUrl(u) { if (document.activeElement !== url) url.value = u; }
-function enfocar() { url.focus(); url.select(); }
-boton.onclick = () => enviar(cargando ? 'detener' : 'recargar');
-url.addEventListener('keydown', e => {
-  if (e.key === 'Enter') { enviar('ir:' + url.value); url.blur(); }
+addEventListener('pointermove',e=>{
+ if(!arrastre)return;
+ const d=arrastre.d;
+ if(!arrastre.movido){
+  if(Math.abs(e.clientX-arrastre.iniX)<5)return;
+  arrastre.movido=true;d.classList.add('arr');
+ }
+ const otros=[...$('tabs').querySelectorAll('.t:not(.arr)')];
+ const siguiente=otros.find(x=>{const r=x.getBoundingClientRect();return e.clientX<r.left+r.width/2});
+ const cont=$('tabs'),mas=cont.lastElementChild;
+ cont.insertBefore(d,siguiente||mas);
 });
-addEventListener('keydown', e => {
-  if (e.ctrlKey && e.key.toLowerCase() === 'l') { e.preventDefault(); enfocar(); }
-});
-</script>
-</body>"#;
+function soltar(e,cancelado){
+ if(!arrastre)return;
+ const {d,movido}=arrastre;arrastre=null;d.classList.remove('arr');
+ try{d.releasePointerCapture(e.pointerId)}catch(_){}
+ if(cancelado||!movido){
+  if(cancelado&&pendiente){const p=pendiente;pendiente=null;pintar(...p)}
+  return;
+ }
+ pendiente=null;evitarClickHasta=Date.now()+200;
+ send('mover:'+d.dataset.id+':'+[...$('tabs').querySelectorAll('.t')].indexOf(d));
+}
+addEventListener('pointerup',e=>soltar(e,false));
+addEventListener('pointercancel',e=>soltar(e,true));
+function sugerir(l){$('sug').replaceChildren(...l.map(([u,t])=>new Option(t,u)))}
+function enfocar(){url.focus();url.select()}
+document.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>send(b.dataset.m));
+$('rec').onclick=()=>send(cargando?'detener':'recargar');
+$('borrar').onclick=()=>{if(Date.now()-seguro<3000){send('borrar');$('borrar').textContent='✓'}else{seguro=Date.now();$('borrar').textContent='¿?'}setTimeout(()=>$('borrar').textContent='🗑',3000)};
+url.onkeydown=e=>{if(e.key==='Enter'){send('ir:'+url.value);url.blur()}};
+addEventListener('keydown',e=>{const k=e.key.toLowerCase();if(e.ctrlKey&&'ltw'.includes(k)){e.preventDefault();if(k==='l')enfocar();else send(k==='w'?'k:w':e.shiftKey?'k:T':'k:t')}});
+send('lista');
+</script>"#;
 
-// Se inyecta en las páginas para que Ctrl+L funcione también desde ellas.
-const ATAJOS: &str = r#"
-addEventListener('keydown', e => {
-  if (e.isTrusted && e.ctrlKey && e.key.toLowerCase() === 'l') {
-    e.preventDefault();
-    window.ipc.postMessage('enfocar');
-  }
-}, true);
-"#;
+const ATAJOS: &str = r#"addEventListener('keydown',e=>{const k=e.key.toLowerCase();
+if(e.isTrusted&&e.ctrlKey&&'ltw'.includes(k)){e.preventDefault();window.ipc.postMessage('k:'+(k==='t'&&e.shiftKey?'T':k))}},true);"#;
 
-const ALTO_BARRA: f64 = 48.0;
+const ALTO_BARRA: f64 = 84.0;
+const INICIO: &str = "https://duckduckgo.com";
 
 enum Evento {
-    Navegar(String),
-    Atras,
-    Adelante,
-    Recargar,
-    Detener,
-    EnfocarBarra,
-    Carga(bool, String),
-    Titulo(String),
+    Barra(String),
+    Atajo(usize, String),
+    Carga(usize, bool, String),
+    Titulo(usize, String),
+    Nueva(String),
+}
+
+struct Pestana {
+    id: usize,
+    vista: WebView,
+    url: String,
+    titulo: String,
+    cargando: bool,
+}
+
+fn reordenar(pestanas: &mut Vec<Pestana>, activa: &mut usize, id: usize, pos: usize) {
+    let Some(desde) = pestanas.iter().position(|p| p.id == id) else {
+        return;
+    };
+    let activa_id = pestanas[*activa].id;
+    let pestana = pestanas.remove(desde);
+    pestanas.insert(pos.min(pestanas.len()), pestana);
+    if let Some(i) = pestanas.iter().position(|p| p.id == activa_id) {
+        *activa = i;
+    }
 }
 
 fn areas(window: &Window) -> (Rect, Rect) {
@@ -75,6 +131,122 @@ fn areas(window: &Window) -> (Rect, Rect) {
         size: PhysicalSize::new(total.width, total.height.saturating_sub(alto)).into(),
     };
     (barra, pagina)
+}
+
+// Lee todas las listas .txt de %APPDATA%\Navegador\filtros.
+fn cargar_filtros() -> Engine {
+    let mut reglas = FilterSet::new(false);
+    let dir = carpeta().join("filtros");
+    let _ = fs::create_dir_all(&dir);
+    let mut listas = 0;
+    for archivo in fs::read_dir(dir).into_iter().flatten().flatten() {
+        if let Ok(texto) = fs::read_to_string(archivo.path()) {
+            reglas.add_filter_list(texto, ParseOptions::default());
+            listas += 1;
+        }
+    }
+    println!("Bloqueador: {listas} listas cargadas");
+    Engine::new_with_filter_set(reglas)
+}
+
+fn bloquear(vista: &WebView, motor: Rc<Engine>) -> windows::core::Result<()> {
+    let web = vista.webview();
+    let entorno = vista.environment();
+    let manejador = WebResourceRequestedEventHandler::create(Box::new(move |origen, args| {
+        let (Some(origen), Some(args)) = (origen, args) else { return Ok(()) };
+        // SAFETY: WebView2 entrega punteros válidos durante el evento.
+        unsafe {
+            let (mut url, mut fuente) = (PWSTR::null(), PWSTR::null());
+            let mut metodo = PWSTR::null();
+            let peticion = args.Request()?;
+            peticion.Uri(&mut url)?;
+            peticion.Method(&mut metodo)?;
+            let metodo = take_pwstr(metodo).to_lowercase();
+            origen.Source(&mut fuente)?;
+            let (url, fuente) = (take_pwstr(url), take_pwstr(fuente));
+            let mut contexto = COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL;
+            args.ResourceContext(&mut contexto)?;
+            let tipo = match contexto {
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT => "document",
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT => "script",
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE => "image",
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET => "stylesheet",
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST
+                | COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH => "xmlhttprequest",
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA => "media",
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT => "font",
+                _ => "other",
+            };
+            if let Ok(pedido) = Request::new(&url, &fuente, tipo, &metodo) {
+                if motor.check_network_request(&pedido).should_block() {
+                    let vacia = entorno.CreateWebResourceResponse(None, 403, w!("Blocked"), w!(""))?;
+                    args.SetResponse(&vacia)?;
+                }
+            }
+        }
+        Ok(())
+    }));
+    let mut token = 0;
+    // SAFETY: mismo hilo que creó el WebView.
+    unsafe {
+        web.AddWebResourceRequestedFilter(w!("*"), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL)?;
+        web.add_WebResourceRequested(&manejador, &mut token)
+    }
+}
+
+fn crear(window: &Window, proxy: &EventLoopProxy<Evento>, motor: &Rc<Engine>, id: usize, url: &str) -> wry::Result<Pestana> {
+    let (p1, p2, p3, p4) = (proxy.clone(), proxy.clone(), proxy.clone(), proxy.clone());
+    let vista = WebViewBuilder::new()
+        .with_bounds(areas(window).1)
+        .with_hotkeys_zoom(true)
+        .with_initialization_script(ATAJOS)
+        // Las páginas no son de confianza: solo se aceptan atajos.
+        .with_ipc_handler(move |m| {
+            if let Some(k) = m.body().strip_prefix("k:") {
+                let _ = p1.send_event(Evento::Atajo(id, k.to_string()));
+            }
+        })
+        .with_on_page_load_handler(move |fase, u| {
+            let _ = p2.send_event(Evento::Carga(id, matches!(fase, PageLoadEvent::Started), u));
+        })
+        .with_document_title_changed_handler(move |t| {
+            let _ = p3.send_event(Evento::Titulo(id, t));
+        })
+        .with_new_window_req_handler(move |u, _| {
+            let _ = p4.send_event(Evento::Nueva(u));
+            NewWindowResponse::Deny
+        })
+        .build_as_child(window)?;
+    // Primero el bloqueador y después la carga, para filtrar desde el inicio.
+    if let Err(e) = bloquear(&vista, motor.clone()) {
+        eprintln!("No se pudo activar el bloqueador: {e}");
+    }
+    vista.load_url(url)?;
+    Ok(Pestana { id, vista, url: url.to_string(), titulo: "Nueva pestaña".into(), cargando: false })
+}
+
+fn carpeta() -> PathBuf {
+    let dir = PathBuf::from(std::env::var("APPDATA").unwrap_or_else(|_| ".".into())).join("Navegador");
+    let _ = fs::create_dir_all(&dir);
+    dir
+}
+
+// Cada línea del archivo: url, tabulador, título.
+fn leer(nombre: &str) -> Vec<(String, String)> {
+    let texto = fs::read_to_string(carpeta().join(nombre)).unwrap_or_default();
+    texto.lines().filter_map(|l| l.split_once('\t')).map(|(u, t)| (u.into(), t.into())).collect()
+}
+
+fn guardar(nombre: &str, datos: &[(String, String)]) {
+    let texto: String = datos.iter().map(|(u, t)| format!("{u}\t{}\n", t.replace(['\n', '\r', '\t'], " "))).collect();
+    if let Err(e) = fs::write(carpeta().join(nombre), texto) {
+        eprintln!("No se pudo guardar {nombre}: {e}");
+    }
+}
+
+fn pares(datos: &[(String, String)]) -> String {
+    let l: Vec<String> = datos.iter().map(|(u, t)| format!("[{},{}]", cadena_js(u), cadena_js(t))).collect();
+    format!("[{}]", l.join(","))
 }
 
 // Dirección si parece una; si no, búsqueda en DuckDuckGo.
@@ -128,99 +300,167 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let event_loop = EventLoopBuilder::<Evento>::with_user_event().build();
     let window = WindowBuilder::new()
         .with_title("Navegador")
-        .with_inner_size(LogicalSize::new(1000.0, 700.0))
+        .with_inner_size(LogicalSize::new(1100.0, 750.0))
         .build(&event_loop)?;
-
-    let (area_barra, area_pagina) = areas(&window);
-
     let proxy = event_loop.create_proxy();
+    let p = proxy.clone();
     let barra = WebViewBuilder::new()
         .with_html(BARRA)
-        .with_bounds(area_barra)
-        .with_ipc_handler(move |mensaje| {
-            let evento = match mensaje.body().as_str() {
-                "atras" => Some(Evento::Atras),
-                "adelante" => Some(Evento::Adelante),
-                "recargar" => Some(Evento::Recargar),
-                "detener" => Some(Evento::Detener),
-                otro => otro.strip_prefix("ir:").and_then(completar).map(Evento::Navegar),
-            };
-            if let Some(evento) = evento {
-                let _ = proxy.send_event(evento);
-            }
+        .with_bounds(areas(&window).0)
+        .with_ipc_handler(move |m| {
+            let _ = p.send_event(Evento::Barra(m.body().clone()));
         })
         .build_as_child(&window)?;
 
-    let proxy_ipc = event_loop.create_proxy();
-    let proxy_carga = event_loop.create_proxy();
-    let proxy_titulo = event_loop.create_proxy();
-    let pagina = WebViewBuilder::new()
-        .with_url("https://example.com")
-        .with_bounds(area_pagina)
-        .with_hotkeys_zoom(true)
-        .with_initialization_script(ATAJOS)
-        // Las páginas web no son de confianza: solo se acepta este mensaje.
-        .with_ipc_handler(move |mensaje| {
-            if mensaje.body().as_str() == "enfocar" {
-                let _ = proxy_ipc.send_event(Evento::EnfocarBarra);
-            }
-        })
-        .with_on_page_load_handler(move |fase, url| {
-            let cargando = matches!(fase, PageLoadEvent::Started);
-            let _ = proxy_carga.send_event(Evento::Carga(cargando, url));
-        })
-        .with_document_title_changed_handler(move |titulo| {
-            let _ = proxy_titulo.send_event(Evento::Titulo(titulo));
-        })
-        .build_as_child(&window)?;
+    let motor = Rc::new(cargar_filtros());
+    let mut historial = leer("historial.txt");
+    let mut marcadores = leer("marcadores.txt");
+    let mut sesion: Vec<String> = leer("sesion.txt").into_iter().map(|x| x.0).collect();
+    if sesion.is_empty() {
+        sesion.push(INICIO.into());
+    }
+    let mut pestanas = Vec::new();
+    for (id, url) in sesion.iter().enumerate() {
+        pestanas.push(crear(&window, &proxy, &motor, id, url)?);
+    }
+    let mut siguiente = pestanas.len();
+    let mut activa = 0; // posición en la lista
+    let mut cerradas: Vec<String> = Vec::new();
+    for (i, t) in pestanas.iter().enumerate() {
+        let _ = t.vista.set_visible(i == activa);
+    }
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
+        let mut abrir: Option<String> = None;
+        let mut cerrar: Option<usize> = None;
+        let mut sugerencias = false;
         match event {
-            Event::UserEvent(evento) => match evento {
-                Evento::Navegar(url) => {
-                    if let Err(e) = pagina.load_url(&url) {
-                        eprintln!("No se pudo cargar {url}: {e}");
+            Event::UserEvent(Evento::Nueva(u)) => abrir = Some(u),
+            Event::UserEvent(Evento::Carga(id, cargando, u)) => {
+                if let Some(t) = pestanas.iter_mut().find(|t| t.id == id) {
+                    t.cargando = cargando;
+                    t.url = u.clone();
+                    if !cargando && u.starts_with("http") {
+                        historial.retain(|h| h.0 != u);
+                        historial.insert(0, (u, t.titulo.clone()));
+                        historial.truncate(500);
+                        guardar("historial.txt", &historial);
+                        sugerencias = true;
                     }
-                    let _ = pagina.focus();
                 }
-                // SAFETY: llamadas a WebView2 desde el hilo que creó el WebView.
-                Evento::Atras => {
-                    let _ = unsafe { pagina.webview().GoBack() };
+            }
+            Event::UserEvent(Evento::Titulo(id, titulo)) => {
+                if let Some(t) = pestanas.iter_mut().find(|t| t.id == id) {
+                    t.titulo = titulo;
                 }
-                Evento::Adelante => {
-                    let _ = unsafe { pagina.webview().GoForward() };
-                }
-                Evento::Detener => {
-                    let _ = unsafe { pagina.webview().Stop() };
-                    let _ = barra.evaluate_script("estado(false)");
-                }
-                Evento::Recargar => {
-                    let _ = pagina.reload();
-                }
-                Evento::EnfocarBarra => {
+            }
+            Event::UserEvent(Evento::Atajo(id, k)) if pestanas[activa].id == id => match k.as_str() {
+                "t" => abrir = Some(INICIO.into()),
+                "T" => abrir = cerradas.pop(),
+                "w" => cerrar = Some(id),
+                "l" => {
                     let _ = barra.focus();
                     let _ = barra.evaluate_script("enfocar()");
                 }
-                Evento::Carga(cargando, url) => {
-                    let _ = barra.evaluate_script(&format!(
-                        "estado({cargando}); ponerUrl({})",
-                        cadena_js(&url)
-                    ));
-                }
-                Evento::Titulo(titulo) => {
-                    window.set_title(&format!("{titulo} - Navegador"));
-                }
+                _ => {}
             },
+            Event::UserEvent(Evento::Barra(m)) => {
+                let t = &pestanas[activa];
+                // SAFETY (GoBack, GoForward, Stop): mismo hilo que creó el WebView.
+                match m.as_str() {
+                    "lista" => sugerencias = true,
+                    "nueva" | "k:t" => abrir = Some(INICIO.into()),
+                    "k:T" => abrir = cerradas.pop(),
+                    "k:w" => cerrar = Some(t.id),
+                    "atras" => { let _ = unsafe { t.vista.webview().GoBack() }; }
+                    "adelante" => { let _ = unsafe { t.vista.webview().GoForward() }; }
+                    "detener" => { let _ = unsafe { t.vista.webview().Stop() }; }
+                    "recargar" => { let _ = t.vista.reload(); }
+                    "marcar" => {
+                        let antes = marcadores.len();
+                        marcadores.retain(|x| x.0 != t.url);
+                        if antes == marcadores.len() {
+                            marcadores.push((t.url.clone(), t.titulo.clone()));
+                        }
+                        guardar("marcadores.txt", &marcadores);
+                        sugerencias = true;
+                    }
+                    "borrar" => {
+                        let _ = t.vista.clear_all_browsing_data();
+                        historial.clear();
+                        guardar("historial.txt", &historial);
+                        sugerencias = true;
+                    }
+                    otro => {
+                        if let Some(id) = otro.strip_prefix("cerrar:").and_then(|x| x.parse().ok()) {
+                            cerrar = Some(id);
+                        } else if let Some(id) = otro.strip_prefix("ver:").and_then(|x| x.parse::<usize>().ok()) {
+                            if let Some(i) = pestanas.iter().position(|t| t.id == id) {
+                                activa = i;
+                            }
+                        } else if let Some((id, pos)) = otro.strip_prefix("mover:").and_then(|x| x.split_once(':')) {
+                            if let (Ok(id), Ok(pos)) = (id.parse::<usize>(), pos.parse::<usize>()) {
+                                reordenar(&mut pestanas, &mut activa, id, pos);
+                            }
+                        } else if let Some(u) = otro.strip_prefix("ir:").and_then(completar) {
+                            let _ = t.vista.load_url(&u);
+                            let _ = t.vista.focus();
+                        }
+                    }
+                }
+            }
             Event::WindowEvent { event: WindowEvent::Resized(_), .. } => {
-                let (area_barra, area_pagina) = areas(&window);
-                let _ = barra.set_bounds(area_barra);
-                let _ = pagina.set_bounds(area_pagina);
+                let (a, b) = areas(&window);
+                let _ = barra.set_bounds(a);
+                for t in &pestanas {
+                    let _ = t.vista.set_bounds(b);
+                }
             }
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
                 *control_flow = ControlFlow::Exit;
+                return;
             }
-            _ => {}
+            _ => return,
+        }
+        if let Some(i) = cerrar.and_then(|id| pestanas.iter().position(|t| t.id == id)) {
+            cerradas.push(pestanas.remove(i).url);
+            if i < activa || activa >= pestanas.len() {
+                activa = activa.saturating_sub(1);
+            }
+            if pestanas.is_empty() {
+                abrir = Some(INICIO.into());
+            }
+        }
+        if let Some(u) = abrir {
+            match crear(&window, &proxy, &motor, siguiente, &u) {
+                Ok(t) => {
+                    pestanas.push(t);
+                    siguiente += 1;
+                    activa = pestanas.len() - 1;
+                }
+                Err(e) => eprintln!("No se pudo abrir la pestaña: {e}"),
+            }
+        }
+        if pestanas.is_empty() {
+            *control_flow = ControlFlow::Exit;
+            return;
+        }
+        for (i, t) in pestanas.iter().enumerate() {
+            let _ = t.vista.set_visible(i == activa);
+        }
+        let abiertas: Vec<(String, String)> = pestanas.iter().map(|t| (t.url.clone(), t.titulo.clone())).collect();
+        guardar("sesion.txt", &abiertas);
+        let t = &pestanas[activa];
+        window.set_title(&format!("{} - Navegador", t.titulo));
+        let lista: Vec<String> = pestanas.iter().map(|t| format!("[{},{}]", t.id, cadena_js(&t.titulo))).collect();
+        let _ = barra.evaluate_script(&format!(
+            "pintar([{}],{},{},{},{})",
+            lista.join(","), t.id, cadena_js(&t.url), marcadores.iter().any(|x| x.0 == t.url), t.cargando
+        ));
+        if sugerencias {
+            let todo: Vec<_> = marcadores.iter().chain(historial.iter().take(100)).cloned().collect();
+            let _ = barra.evaluate_script(&format!("sugerir({})", pares(&todo)));
         }
     });
 }
