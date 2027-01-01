@@ -19,9 +19,12 @@ header button{width:34px;height:34px;justify-content:center}
 details{margin:0 0 8px;padding:4px 4px 8px;border-bottom:1px solid var(--line)}
 summary{display:flex;align-items:center;gap:11px;height:42px;padding:0 9px;border-radius:9px;cursor:pointer;list-style:none;font-weight:600}
 summary::-webkit-details-marker{display:none}
-summary::after{content:'⌄';margin-left:auto;color:var(--muted);font-size:16px}
-details[open] summary::after{content:'⌃'}
+summary::after{content:'⌄';margin-left:auto;color:var(--muted);font-size:16px;transform:rotate(0);transition:transform .24s ease}
+details[open] summary::after{content:'⌄';transform:rotate(180deg)}
 summary:hover{background:var(--hover)}
+#appearance-section>.appearance-content{display:grid;grid-template-rows:0fr;opacity:0;transform:translateY(-6px);overflow:hidden;pointer-events:none;transition:grid-template-rows .3s cubic-bezier(.2,.7,.2,1),opacity .2s ease,transform .3s cubic-bezier(.2,.7,.2,1)}
+#appearance-section[open]>.appearance-content{grid-template-rows:1fr;opacity:1;transform:translateY(0);pointer-events:auto}
+.appearance-inner{min-height:0;overflow:hidden}
 .side-items{display:grid;gap:3px;padding:3px 0 2px 10px}
 .side-link{width:100%;min-height:38px;gap:10px;padding:0 10px;text-align:left;font-size:12px}
 .side-link svg{width:17px;height:17px;color:var(--accent)}
@@ -30,6 +33,8 @@ summary:hover{background:var(--hover)}
 .appearance-field label{font-size:11px;color:var(--muted)}
 .appearance-field select{width:100%;height:34px;padding:0 9px;border:1px solid var(--border);border-radius:8px;background:var(--input);color:var(--input-text);font:12px 'Segoe UI',sans-serif}
 .appearance-field input{width:100%;height:34px;padding:0 9px;border:1px solid var(--border);border-radius:8px;background:var(--input);color:var(--input-text);font:11px 'Segoe UI',sans-serif}
+#profile-list .side-link[aria-current="true"]{background:var(--hover);color:var(--text)}
+#profile-status{min-height:16px;margin:8px;color:var(--muted);font-size:11px;line-height:1.5}
 .wallpaper-actions{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:8px}
 .wallpaper-actions button{justify-content:center;min-height:36px;padding:5px;border:1px solid var(--border);background:var(--surface-alt);font-size:11px}
 .wallpaper-help{margin:2px 8px;color:var(--muted);font-size:10px;line-height:1.5}
@@ -48,7 +53,9 @@ summary:hover{background:var(--hover)}
 .extension-actions{display:grid;grid-template-columns:1fr 1fr;gap:5px;margin-top:7px}
 .extension-actions .side-link{justify-content:center;padding:4px 6px;border:1px solid var(--line);background:var(--surface-alt);font-size:10px}
 .extension-state{margin:8px 0;padding:8px;border:1px solid var(--warning-border);border-radius:8px;background:var(--warning-bg);color:var(--warning-text);font-size:10px;line-height:1.5}
-</style><body data-theme="__THEME__">
+#credential-status{min-height:16px;margin:7px 8px;color:var(--muted);font-size:11px;line-height:1.4;overflow-wrap:anywhere}#credential-status.error{color:var(--error)}.credential-guide{margin:4px 8px 9px;color:var(--muted);font-size:11px;line-height:1.4}.credential-buttons{display:grid;gap:5px;margin:8px}.credential-buttons button{justify-content:center;min-height:34px;padding:5px 8px;border:1px solid var(--border);background:var(--surface-alt);font-size:11px}.credential-buttons .primary{border-color:var(--accent);color:var(--text)}
+@media(prefers-reduced-motion:reduce){summary::after,#appearance-section>.appearance-content{transition:none}}
+</style><body data-theme="__THEME__" style="--accent:__ACCENT__;--focus:__ACCENT__">
 <main id="sidebar">
  <header>
   <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M4.5 8h8l4 7-4.5 5M19.5 8l-7 4-8-1"/></svg>
@@ -66,9 +73,44 @@ summary:hover{background:var(--hover)}
     <button class="side-link" data-command="borrar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg><span>Borrar datos de navegación</span></button>
    </div>
   </details>
-  <details>
+  <details id="profiles-section">
+   <summary><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0M16 5a3 3 0 0 1 0 6m1 2a5.5 5.5 0 0 1 3.5 5"/></svg>Perfiles</summary>
+   <div id="profile-list" class="side-items"></div>
+   <div class="appearance-field"><label for="profile-name">Crear perfil</label><input id="profile-name" type="text" maxlength="40" autocomplete="off" placeholder="Trabajo, estudio…"><button class="side-link" type="button" onclick="crearPerfil()">Crear y abrir</button></div>
+   <p id="profile-status" role="status" aria-live="polite"></p>
+  </details>
+  <details id="data-section">
+   <summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 17v3h16v-3"/></svg>Datos y sincronización</summary>
+   <p class="extension-note">Busca perfiles locales de Chrome, Edge, Opera y Opera GX. La importación mezcla marcadores e historial y copia el buscador cuando se puede reconocer.</p>
+   <div class="side-items"><button class="side-link" type="button" onclick="send('migracion:detectar')">Detectar navegadores instalados</button></div>
+   <div id="migration-sources"></div>
+   <p id="migration-status" role="status" aria-live="polite"></p>
+   <p class="extension-note">Importa marcadores de Chrome o Edge, o crea una copia de este perfil.</p>
+   <div class="side-items">
+    <button class="side-link" type="button" onclick="send('datos:importar')">Importar marcadores o copia…</button>
+    <button class="side-link" type="button" onclick="send('datos:exportar-marcadores')">Exportar marcadores…</button>
+    <button class="side-link" type="button" onclick="send('datos:exportar-copia')">Exportar copia del perfil…</button>
+   </div>
+   <details id="gist-section"><summary>Sincronización opcional con GitHub</summary>
+    <p class="extension-note">Requiere crear un token de GitHub. Un Gist secreto no es privado: quien tenga el enlace puede leerlo. El token se cifra en este Windows.</p>
+    <div class="appearance-field"><label for="gist-token">Token GitHub con permiso gist</label><input id="gist-token" type="password" autocomplete="off" placeholder="Token personal"><label for="gist-id">ID del Gist (vacío para crear)</label><input id="gist-id" type="text" maxlength="64" autocomplete="off" placeholder="Se completa al crear"></div>
+    <div class="side-items"><button class="side-link" type="button" onclick="send('gist:crear')">Crear Gist secreto</button><button class="side-link" type="button" onclick="send('gist:subir')">Subir datos</button><button class="side-link" type="button" onclick="if(confirm('¿Mezclar los datos descargados con este perfil?'))send('gist:bajar')">Descargar y mezclar</button></div>
+    <p id="data-status" role="status" aria-live="polite"></p>
+   </details>
+  </details>
+  <details id="credentials-section">
+   <summary><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></svg>Contraseñas importadas</summary>
+   <p class="credential-guide">Exporta una vez desde tu navegador y guarda el CSV en Descargas. Luego impórtalo aquí. El navegador puede pedirte confirmar con Windows Hello.</p>
+   <div class="appearance-field"><label for="password-source">Importar desde</label><select id="password-source"><option value="chrome">Google Chrome</option><option value="edge">Microsoft Edge</option><option value="opera">Opera</option><option value="opera-gx">Opera GX</option><option value="firefox">Firefox</option></select></div>
+   <div class="credential-buttons"><button id="open-password-source" class="primary" type="button">Abrir Opera GX</button><button id="locate-password-source" type="button">Buscar aplicación…</button><button id="import-password-csv" type="button">Elegir CSV en Descargas…</button></div>
+   <div id="credential-list"></div><p id="credential-status" role="status" aria-live="polite"></p>
+  </details>
+  <details id="appearance-section">
    <summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18h1.2a2 2 0 0 0 1.4-3.4 1.7 1.7 0 0 1 1.2-2.9H18a3 3 0 0 0 3-3c0-4.8-4-8.7-9-8.7Z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7.5" r="1"/><circle cx="15" cy="8" r="1"/></svg>Personalización</summary>
+   <div class="appearance-content"><div class="appearance-inner">
    <div class="appearance-field"><label for="theme-select">Tema</label><select id="theme-select"><option value="oscuro">Oscuro</option><option value="claro">Claro</option></select></div>
+   <div class="appearance-field"><label for="accent-color">Color del navegador</label><input id="accent-color" type="color" value="__ACCENT__" aria-label="Color de acento del navegador"></div>
+   <div class="appearance-field"><label>Mods visuales locales</label><button class="side-link" type="button" onclick="send('mod:theme:import')">Importar paquete visual…</button><p class="wallpaper-help">Paquete desempaquetado con theme.json; solo cambia tema, color y fondo. No ejecuta código.</p></div>
    <div class="appearance-field"><label for="background-select">Fondo de nueva pestaña</label><select id="background-select">__BACKGROUND_OPTIONS__<option value="personalizado" disabled hidden>Fondo personalizado</option></select></div>
    <div class="wallpaper-actions">
     <button id="wallpaper-image" type="button">Subir imagen…</button>
@@ -83,6 +125,7 @@ summary:hover{background:var(--hover)}
    </div>
    <p id="wallpaper-status" role="status" aria-live="polite"></p>
    <p id="appearance-status" role="status" aria-live="polite">Preferencias guardadas en este dispositivo.</p>
+   </div></div>
   </details>
   <details id="extensions-section">
    <summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h3v3a2 2 0 1 0 4 0V4h3a1 1 0 0 1 1 1v4h-2a2 2 0 1 0 0 4h2v6a1 1 0 0 1-1 1h-6v-2a2 2 0 1 0-4 0v2H5a1 1 0 0 1-1-1v-6h2a2 2 0 1 0 0-4H4V5a1 1 0 0 1 1-1h4Z"/></svg>Extensiones</summary>
@@ -100,6 +143,8 @@ summary:hover{background:var(--hover)}
     <p id="extension-preview-hash" class="extension-meta"></p>
     <strong style="font-size:10px">Permisos solicitados</strong>
     <ul id="extension-preview-permissions" class="extension-permissions"></ul>
+    <strong style="font-size:10px">Notas de compatibilidad</strong>
+    <ul id="extension-preview-warnings" class="extension-permissions"></ul>
     <p class="extension-state">Este código local se ejecutará con los permisos indicados. Confirma solo si confías en su origen.</p>
     <div class="extension-actions">
      <button id="extension-install" class="side-link" disabled>Confirmar e instalar</button>
@@ -113,7 +158,19 @@ summary:hover{background:var(--hover)}
 </main>
 <script>
 const $=id=>document.getElementById(id),send=m=>window.ipc.postMessage(m);
+function abrirSeccion(id){const section=$(id);if(section)section.open=true}
 let extensionPreviewActual=null,extensionsAvailable=false;
+function pintarCredenciales(items){
+ const host=$('credential-list');host.replaceChildren();
+ if(!items.length){host.textContent='No hay credenciales guardadas para este dominio.';return}
+ for(const item of items){const row=document.createElement('article');row.className='extension-row';const title=document.createElement('h3');title.textContent=item.name||item.origin;row.append(title);const user=document.createElement('p');user.textContent=item.username||'(sin usuario)';row.append(user);const actions=document.createElement('div');actions.className='extension-actions';const use=document.createElement('button');use.className='side-link';use.textContent='Usar';use.onclick=()=>send('cred:fill:'+item.id);const remove=document.createElement('button');remove.className='side-link';remove.textContent='Quitar';remove.onclick=()=>{if(confirm('¿Quitar esta credencial guardada?'))send('cred:remove:'+item.id)};actions.append(use,remove);row.append(actions);host.append(row)}
+}
+function estadoCredencial(message,error=false){const node=$('credential-status');node.textContent=message;node.className=error?'error':''}
+const passwordSourceNames={chrome:'Chrome',edge:'Edge',opera:'Opera',"opera-gx":'Opera GX',firefox:'Firefox'};
+$('password-source').onchange=()=>{$('open-password-source').textContent='Abrir '+passwordSourceNames[$('password-source').value]};
+$('open-password-source').onclick=()=>{estadoCredencial('Abriendo el gestor…');send('cred:open:'+ $('password-source').value)};
+$('locate-password-source').onclick=()=>{const browser=$('password-source').value;estadoCredencial('Selecciona el ejecutable de '+passwordSourceNames[browser]+'…');send('cred:locate:'+browser)};
+$('import-password-csv').onclick=()=>{estadoCredencial('Selecciona el CSV exportado…');send('cred:import')};
 function configurarExtensiones(disponible,version,mensaje){
  extensionsAvailable=disponible;
  $('extension-runtime-status').textContent=disponible
@@ -122,19 +179,43 @@ function configurarExtensiones(disponible,version,mensaje){
  $('extension-choose').disabled=!disponible;
  $('extension-install').disabled=!disponible||!extensionPreviewActual;
 }
-function actualizarApariencia(tema,fondo,tipo='ninguno'){
+function configurarPerfiles(perfiles,actual){
+ const lista=$('profile-list');lista.replaceChildren(...perfiles.map(perfil=>{
+  const boton=document.createElement('button');boton.className='side-link';boton.type='button';
+  boton.textContent=perfil.name+(perfil.id===actual?' · actual':'');boton.setAttribute('aria-current',perfil.id===actual?'true':'false');
+  boton.disabled=perfil.id===actual;boton.onclick=()=>send('perfil:abrir:'+perfil.id);return boton;
+ }));
+}
+function estadoPerfiles(m,error=false){const estado=$('profile-status');estado.textContent=m;estado.style.color=error?'var(--error)':'var(--muted)'}
+function crearPerfil(){const nombre=$('profile-name').value.trim();if(!nombre)return estadoPerfiles('Escribe un nombre para el perfil.',true);send('perfil:crear:'+JSON.stringify(nombre));$('profile-name').value=''}
+function configurarGist(id){$('gist-id').value=id||''}
+function mostrarFuentesMigracion(items){
+ const host=$('migration-sources');host.replaceChildren();
+ if(!items.length){host.textContent='No encontré perfiles locales compatibles.';return}
+ for(const source of items){
+  const card=document.createElement('article');card.className='extension-row';
+  const title=document.createElement('h3');title.textContent=source.browser+' · '+source.name;card.append(title);
+  const details=document.createElement('p');details.textContent=[source.bookmarks?'Marcadores':'',source.history?'Historial':'',source.startup_pages?source.startup_pages+' páginas de inicio':'',source.extensions?source.extensions+' carpetas de extensiones':''].filter(Boolean).join(' · ')||'Perfil detectado';card.append(details);
+  const button=document.createElement('button');button.className='side-link';button.textContent='Importar datos compatibles';button.onclick=()=>{button.disabled=true;estadoMigracion('Importando desde '+source.browser+'…');send('migracion:importar:'+source.id)};card.append(button);host.append(card)
+  if(source.extensions){const review=document.createElement('button');review.className='side-link';review.textContent='Revisar '+source.extensions+' extensiones detectadas';review.onclick=()=>send('migracion:extensiones:'+source.id);card.append(review)}
+ }
+}
+function estadoMigracion(message,done=false){$('migration-status').textContent=message;if(done)$('migration-sources').querySelectorAll('button').forEach(button=>button.disabled=false)}
+function actualizarApariencia(tema,fondo,tipo='ninguno',fuente='',acento){
  document.body.dataset.theme=tema;
+ if(acento&&/^#[0-9a-fA-F]{6}$/.test(acento)){document.body.style.setProperty('--accent',acento);document.body.style.setProperty('--focus',acento)}
  $('theme-select').value=tema;
+ $('accent-color').value=acento||getComputedStyle(document.body).getPropertyValue('--accent').trim()||'#83b7ff';
  $('background-select').value=tipo==='ninguno'?fondo:'personalizado';
  if(tipo!=='ninguno')$('wallpaper-status').textContent='Fondo activo: '+(tipo==='video-local'?'vídeo local':tipo==='imagen-wallhaven'?'Wallhaven':'imagen local')+'.';
 }
-function informarApariencia(ok,mensaje,tema,fondo,tipo='ninguno'){
+function informarApariencia(ok,mensaje,tema,fondo,tipo='ninguno',acento){
  const estado=$('appearance-status');estado.textContent=mensaje;estado.className=ok?'':'error';
- actualizarApariencia(tema,fondo,tipo);
+ actualizarApariencia(tema,fondo,tipo,'',acento);
 }
-function informarFondo(ok,mensaje,tema,fondo,tipo){
+function informarFondo(ok,mensaje,tema,fondo,tipo,acento){
  const estado=$('wallpaper-status');estado.textContent=mensaje;estado.className=ok?'':'error';
- actualizarApariencia(tema,fondo,tipo);
+ actualizarApariencia(tema,fondo,tipo,'',acento);
 }
 function extensionStatus(m,error=false){const s=$('extension-status');s.textContent=m;s.className=error?'error':''}
 function mostrarRevisionExtension(data){
@@ -148,6 +229,7 @@ function mostrarRevisionExtension(data){
  $('extension-preview-hash').textContent='SHA-256: '+data.sha256;
  const permisos=$('extension-preview-permissions');
  permisos.replaceChildren(...data.permissions.map(item=>{const li=document.createElement('li');li.textContent=item;return li}));
+ const warnings=$('extension-preview-warnings');warnings.replaceChildren(...(data.compatibility_warnings||[]).map(item=>{const li=document.createElement('li');li.textContent=item;return li}));
  $('extension-install').disabled=!extensionsAvailable;
 }
 function pintarExtensiones(items){
@@ -175,6 +257,7 @@ function pintarExtensiones(items){
 }
 $('collapse-menu').onclick=()=>send('panel:cerrar');
 $('theme-select').onchange=()=>{$('appearance-status').textContent='Guardando…';send('tema:'+$('theme-select').value)};
+$('accent-color').onchange=()=>{$('appearance-status').textContent='Guardando…';send('acento:'+$('accent-color').value)};
 $('background-select').onchange=()=>{$('appearance-status').textContent='Guardando…';send('fondo:'+$('background-select').value)};
 $('wallpaper-image').onclick=()=>{wallpaperStatus('Selecciona una imagen local…');send('wallpaper:choose:image')};
 $('wallpaper-video').onclick=()=>{wallpaperStatus('Selecciona un vídeo local…');send('wallpaper:choose:video')};
@@ -201,5 +284,8 @@ document.querySelectorAll('[data-command]').forEach(b=>b.onclick=()=>{
  send(comando)
 });
 $('extensions-section').addEventListener('toggle',e=>{if(e.target.open)send('ext:list')});
+$('credentials-section').addEventListener('toggle',e=>{if(e.target.open)send('cred:list')});
+$('data-section').addEventListener('toggle',e=>{if(e.target.open&&!$('migration-sources').children.length)send('migracion:detectar')});
+for(const action of ['crear','subir','bajar'])document.querySelector(`[onclick*="gist:${action}"]`).onclick=()=>{if(action==='bajar'&&!confirm('¿Mezclar los datos descargados con este perfil?'))return;send(`gist:${action}:`+JSON.stringify([$('gist-token').value.trim(),$('gist-id').value.trim()]))};
 send('menu:ready');
 </script>"#;

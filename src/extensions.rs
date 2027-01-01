@@ -20,6 +20,7 @@ pub struct ExtensionPreview {
     pub permissions: Vec<String>,
     pub source: String,
     pub sha256: String,
+    pub compatibility_warnings: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -90,6 +91,34 @@ pub fn inspect_folder(path: &Path) -> Result<PendingExtension, String> {
     let name = required_manifest_text(&manifest, "name")?;
     let version = required_manifest_text(&manifest, "version")?;
     let permissions = manifest_permissions(&manifest);
+    let mut compatibility_warnings = Vec::new();
+    for permission in &permissions {
+        if matches!(
+            permission.as_str(),
+            "debugger" | "nativeMessaging" | "desktopCapture" | "management" | "sidePanel"
+        ) {
+            compatibility_warnings.push(format!(
+                "La API/permisión {permission} puede no estar disponible completamente en WebView2."
+            ));
+        }
+    }
+    if manifest
+        .get("background")
+        .and_then(|value| value.get("service_worker"))
+        .is_some()
+    {
+        compatibility_warnings.push(
+            "El service worker de Manifest V3 puede comportarse distinto en WebView2.".into(),
+        );
+    }
+    if manifest.get("side_panel").is_some()
+        || manifest.get("action").is_some()
+        || manifest.get("browser_action").is_some()
+    {
+        compatibility_warnings.push(
+            "WebView2 no presenta la interfaz emergente de la extensión en esta ventana.".into(),
+        );
+    }
     let sha256 = hash_files(&root, &files, None)?;
 
     Ok(PendingExtension {
@@ -101,6 +130,7 @@ pub fn inspect_folder(path: &Path) -> Result<PendingExtension, String> {
             permissions,
             source: root.to_string_lossy().into_owned(),
             sha256,
+            compatibility_warnings,
         },
     })
 }

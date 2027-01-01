@@ -1,6 +1,14 @@
+#![windows_subsystem = "windows"]
+
+mod data_transfer;
 mod extensions;
+mod gist_sync;
+mod migration;
+mod profiles;
 mod sidebar;
+mod theme_packs;
 mod updater;
+mod vault;
 mod wallpaper;
 
 use adblock::{
@@ -9,7 +17,19 @@ use adblock::{
     request::Request,
 };
 use extensions::{ExtensionRecord, InstalledExtension, PendingExtension};
-use std::{borrow::Cow, cell::Cell, collections::HashMap, fs, path::PathBuf, rc::Rc};
+use serde::{Deserialize, Serialize};
+use std::{
+    borrow::Cow,
+    cell::Cell,
+    collections::{HashMap, VecDeque},
+    fs,
+    path::PathBuf,
+    rc::Rc,
+    sync::{
+        OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 use tao::{
     dpi::LogicalSize,
     event::{Event, WindowEvent},
@@ -79,7 +99,7 @@ svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
 #url::placeholder{color:var(--muted)}
 #star.active{color:var(--star)}
 @media(max-width:720px){.brand strong{display:none}.brand{padding:0 4px}.win{width:38px}}
- </style><body data-theme="__THEME__">
+ </style><body data-theme="__THEME__" style="--accent:__ACCENT__;--focus:__ACCENT__">
 <div id="chrome">
  <div id="tabs">
   <button id="brand" class="brand" title="Menú principal" aria-label="Menú principal" aria-controls="browser-sidebar" aria-expanded="false">
@@ -128,24 +148,45 @@ function ajustarPestanas(){
  if(activa)activa.scrollIntoView({block:'nearest',inline:'nearest'});
 }
 new ResizeObserver(ajustarPestanas).observe($('tabs'));
+function claveFavicon(favicon){
+ if(!favicon)return '';
+ try{const uri=new URL(favicon);return uri.protocol==='https:'||uri.protocol==='http:'?uri.href:favicon}catch(_){return favicon}
+}
 function iconoPagina(favicon){
- const fallback=document.createElement('span');fallback.className='page-icon page-fallback';fallback.innerHTML=icons.page;
+ const fallback=document.createElement('span');fallback.className='page-icon page-fallback';fallback.dataset.favicon=claveFavicon(favicon);fallback.innerHTML=icons.page;
  if(!favicon)return fallback;
  try{
   const uri=new URL(favicon);
   if(uri.protocol!=='https:'&&uri.protocol!=='http:')return fallback;
-  const image=document.createElement('img');image.className='page-icon';image.alt='';image.draggable=false;
+  const image=document.createElement('img');image.className='page-icon';image.dataset.favicon=uri.href;image.alt='';image.draggable=false;
   image.onerror=()=>image.replaceWith(fallback);image.src=uri.href;return image
  }catch(_){return fallback}
+}
+function conservarIcono(d,favicon){
+ const actual=d.querySelector('.page-icon');
+ if(actual&&actual.dataset.favicon===claveFavicon(favicon))return;
+ const nuevo=iconoPagina(favicon);
+ if(actual)actual.replaceWith(nuevo);else d.prepend(nuevo)
 }
 function menuExpanded(open){$('brand').setAttribute('aria-expanded',open?'true':'false')}
 function pintar(tabs,activa,dir,marcado,carga){
  if(arrastre){pendiente=[tabs,activa,dir,marcado,carga];return}
- $('tab-list').replaceChildren(...tabs.map(([id,t,favicon])=>{const d=document.createElement('div');d.className='t'+(id===activa?' a':'');d.dataset.id=id;d.setAttribute('role','tab');d.setAttribute('aria-selected',id===activa?'true':'false');d.title=t;
-  const icon=iconoPagina(favicon),s=document.createElement('span');s.className='tab-title';s.textContent=t;d.append(icon,s,botonIcono('cerrar:'+id,'Cerrar pestaña',icons.close,'tab-close'));
-  d.onclick=()=>{if(Date.now()<evitarClickHasta)return;send('ver:'+id)};
-  d.onpointerdown=e=>{if(e.button!==0||e.target.closest('button'))return;arrastre={id,d,iniX:e.clientX,movido:false}};
-  return d}));
+ const lista=$('tab-list'),existentes=new Map([...lista.children].map(d=>[Number(d.dataset.id),d])),ids=new Set();
+ const nodos=tabs.map(([id,t,favicon])=>{
+  let d=existentes.get(id);
+  if(!d){
+   d=document.createElement('div');d.dataset.id=id;d.setAttribute('role','tab');
+   const s=document.createElement('span');s.className='tab-title';
+   d.append(iconoPagina(favicon),s,botonIcono('cerrar:'+id,'Cerrar pestaña',icons.close,'tab-close'));
+   d.onclick=()=>{if(Date.now()<evitarClickHasta)return;send('ver:'+id)};
+   d.onpointerdown=e=>{if(e.button!==0||e.target.closest('button'))return;arrastre={id,d,iniX:e.clientX,movido:false}}
+  }else conservarIcono(d,favicon);
+  d.className='t'+(id===activa?' a':'');d.setAttribute('aria-selected',id===activa?'true':'false');d.title=t;
+  const titulo=d.querySelector('.tab-title');if(titulo.textContent!==t)titulo.textContent=t;
+  ids.add(id);return d
+ });
+ for(const d of nodos)lista.appendChild(d);
+ for(const d of [...lista.children])if(!ids.has(Number(d.dataset.id)))d.remove();
  ajustarPestanas();
  if(document.activeElement!==url)url.value=dir;
  $('star').classList.toggle('active',marcado);cargando=carga;$('rec').title=carga?'Detener':'Recargar';$('rec').setAttribute('aria-label',$('rec').title);
@@ -184,7 +225,7 @@ function errorActualizacion(m){$('actualizar').disabled=false;alert('No se pudo 
 function buscandoActualizaciones(){$('actualizar').disabled=true}
 function maximizada(v){window.maximized=v;const b=$('maximize');b.classList.toggle('maximized',v);b.title=v?'Restaurar':'Maximizar';b.setAttribute('aria-label',b.title)}
 function enfocar(){url.focus();url.select()}
-function actualizarApariencia(tema){document.body.dataset.theme=tema}
+function actualizarApariencia(tema,fondo,tipo,fuente,acento){document.body.dataset.theme=tema;if(/^#[0-9a-fA-F]{6}$/.test(acento)){document.body.style.setProperty('--accent',acento);document.body.style.setProperty('--focus',acento)}}
 document.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>send(b.dataset.m));
 $('newtab').onclick=()=>send('nueva');
 $('brand').onclick=e=>{e.stopPropagation();send('menu:toggle')};
@@ -200,8 +241,8 @@ const PAGINA_INICIO: &str = r#"<!doctype html>
 <html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Nueva pestaña</title>
 <style>
-:root{color-scheme:dark;--text:#edf3ff;--muted:#aebbd0;--subtle:#9eacc0;--accent:#9bc8ff;--focus:#78a9ff;--canvas:#111722;--surface:#202a39;--surface-alt:#33445b;--control-bg:#35455b;--search-bg:var(--surface);--border:#ffffff20;--control-hover:#466385;--control-text:#e8f2ff;--tile-bg:#1c2634;--tile-border:#ffffff24;--tile-hover-bg:#263449;--tile-hover-border:#8ab9f866;--icon-bg:var(--surface-alt);--icon-border:#ffffff1c;--wallpaper-tint:radial-gradient(ellipse at 50% 50%,rgba(13,19,29,.90) 0%,rgba(13,19,29,.78) 48%,rgba(13,19,29,.22) 100%)}
-body[data-theme="claro"]{color-scheme:light;--text:#172033;--muted:#4b596f;--subtle:#4b596f;--accent:#315b87;--focus:#1d5fa8;--canvas:#f3f6fb;--surface:#fff;--surface-alt:#eaf0f7;--control-bg:#dbe7f6;--search-bg:var(--surface);--border:#748397;--control-hover:#c6d9f0;--control-text:#294361;--tile-bg:var(--surface);--tile-border:#748397;--tile-hover-bg:#fff;--tile-hover-border:#356b9f;--icon-bg:var(--surface-alt);--icon-border:#748397;--wallpaper-tint:radial-gradient(ellipse at 50% 50%,rgba(255,255,255,.92) 0%,rgba(255,255,255,.82) 48%,rgba(255,255,255,.18) 100%)}
+:root{color-scheme:dark;--text:#edf3ff;--muted:#aebbd0;--subtle:#9eacc0;--accent:#9bc8ff;--focus:#78a9ff;--canvas:#111722;--surface:rgba(32,42,57,.46);--surface-alt:rgba(51,68,91,.58);--control-bg:rgba(53,69,91,.54);--search-bg:var(--surface);--border:#ffffff45;--control-hover:rgba(70,99,133,.68);--control-text:#e8f2ff;--tile-bg:rgba(28,38,52,.48);--tile-border:#ffffff52;--tile-hover-bg:rgba(38,52,73,.66);--tile-hover-border:#8ab9f8b8;--icon-bg:rgba(51,68,91,.58);--icon-border:#ffffff45;--wallpaper-panel:rgba(17,23,34,.38);--wallpaper-panel-border:#ffffff4d}
+body[data-theme="claro"]{color-scheme:light;--text:#172033;--muted:#4b596f;--subtle:#4b596f;--accent:#315b87;--focus:#1d5fa8;--canvas:#f3f6fb;--surface:rgba(255,255,255,.48);--surface-alt:rgba(234,240,247,.58);--control-bg:rgba(219,231,246,.62);--search-bg:var(--surface);--border:#52657dbf;--control-hover:rgba(198,217,240,.72);--control-text:#294361;--tile-bg:rgba(255,255,255,.48);--tile-border:#52657d99;--tile-hover-bg:rgba(255,255,255,.66);--tile-hover-border:#356b9f;--icon-bg:rgba(234,240,247,.58);--icon-border:#52657d80;--wallpaper-panel:rgba(255,255,255,.42);--wallpaper-panel-border:#52657d80}
 *{box-sizing:border-box}
 body{position:relative;isolation:isolate;min-height:100vh;margin:0;color:var(--text);font:15px 'Segoe UI',sans-serif;background:radial-gradient(ellipse at 50% 20%,#263b58 0,transparent 44%),radial-gradient(ellipse at 8% 100%,#183b3d 0,transparent 38%),#111722}
 body[data-fondo="aurora"]{background:radial-gradient(ellipse at 50% 20%,#263b58 0,transparent 44%),radial-gradient(ellipse at 8% 100%,#183b3d 0,transparent 38%),#111722}
@@ -224,19 +265,17 @@ body[data-theme="claro"][data-fondo="atardecer"]{background:radial-gradient(elli
 body[data-theme="claro"][data-fondo="nebulosa"]{background:radial-gradient(ellipse at 80% 12%,#dedaf4 0,transparent 46%),#f5f4fc}
 body[data-theme="claro"][data-fondo="nieve"]{background:radial-gradient(ellipse at 20% 0,#d6e8f3 0,transparent 48%),#f2f8fb}
 body[data-theme="claro"][data-fondo="coral"]{background:radial-gradient(ellipse at 80% 10%,#f5d5d1 0,transparent 48%),#fff4ef}
-#wallpaper-video,#wallpaper-image,#wallpaper-overlay{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
+#wallpaper-video,#wallpaper-image{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
 #wallpaper-video{z-index:-1;object-fit:cover}
 #wallpaper-image{z-index:0;background-position:center;background-size:cover;background-repeat:no-repeat}
-#wallpaper-overlay{z-index:0}
-body[data-wallpaper-kind="video-local"] #wallpaper-overlay{background:rgba(13,19,29,.74)}
-body[data-theme="claro"][data-wallpaper-kind="video-local"] #wallpaper-overlay{background:rgba(255,255,255,.84)}
 main{position:relative;z-index:1;width:min(760px,100%);margin:0 auto;padding:clamp(48px,12vh,112px) 24px 56px}
 .intro{text-align:center;margin-bottom:27px}
+body[data-wallpaper-kind] .intro{width:fit-content;max-width:100%;margin:0 auto 27px;padding:14px 22px;border:1px solid var(--wallpaper-panel-border);border-radius:18px;background:var(--wallpaper-panel);box-shadow:0 12px 32px rgba(0,0,0,.18);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
 .mark{display:grid;place-items:center;width:48px;height:48px;margin:0 auto 20px;border:1px solid #ffffff24;border-radius:17px;background:linear-gradient(145deg,#76aaff,#53d1c1);box-shadow:0 10px 30px #0004}
 .mark svg{width:25px;height:25px;fill:none;stroke:#102234;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 h1{margin:0;font-size:30px;font-weight:650;letter-spacing:-.6px}
 .intro p{margin:10px 0 0;color:var(--muted)}
-.search{display:flex;align-items:center;gap:12px;height:54px;padding:0 14px;border:1px solid var(--border);border-radius:16px;background:var(--search-bg);box-shadow:0 14px 34px #0003}
+.search{display:flex;align-items:center;gap:12px;height:54px;padding:0 14px;border:1px solid var(--border);border-radius:16px;background:var(--search-bg);box-shadow:0 14px 34px #0003;backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px)}
 .search:focus-within{border-color:var(--focus)}
 .search button:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 .search>svg{width:20px;height:20px;flex:0 0 auto;fill:none;stroke:var(--muted);stroke-width:1.8;stroke-linecap:round}
@@ -246,8 +285,9 @@ h1{margin:0;font-size:30px;font-weight:650;letter-spacing:-.6px}
 .search button:hover{background:var(--control-hover)}
 .search button svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .label{margin:36px 0 14px;color:var(--muted);font-size:12px;font-weight:600;letter-spacing:.08em;text-transform:uppercase}
+body[data-wallpaper-kind] .label{width:fit-content;padding:7px 10px;border:1px solid var(--wallpaper-panel-border);border-radius:9px;background:var(--wallpaper-panel);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
 .shortcuts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
-.tile{display:flex;align-items:center;gap:13px;min-height:78px;padding:13px 15px;border:1px solid var(--tile-border);border-radius:15px;background:var(--tile-bg);color:var(--text);text-decoration:none;transition:transform .15s,border-color .15s,background .15s}
+.tile{display:flex;align-items:center;gap:13px;min-height:78px;padding:13px 15px;border:1px solid var(--tile-border);border-radius:15px;background:var(--tile-bg);color:var(--text);text-decoration:none;backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);transition:transform .15s,border-color .15s,background .15s}
 .tile:hover{transform:translateY(-2px);border-color:var(--tile-hover-border);background:var(--tile-hover-bg)}
 .tile-icon{display:grid;place-items:center;width:42px;height:42px;flex:0 0 auto;border:1px solid var(--icon-border);border-radius:13px;background:var(--icon-bg);color:var(--accent)}
 .tile:nth-child(2) .tile-icon{color:#ff9b9b}.tile:nth-child(3) .tile-icon{color:#f2a9df}.tile:nth-child(4) .tile-icon{color:#ffb0a5}.tile:nth-child(5) .tile-icon{color:#a5d6ff}.tile:nth-child(6) .tile-icon{color:#9ee1ca}
@@ -257,8 +297,8 @@ body[data-theme="claro"] .tile .tile-icon{color:var(--accent)}
 #wallpaper-status{margin:12px 0 0;color:var(--muted);font-size:12px;text-align:center}
 #wallpaper-status[hidden]{display:none}
 @media(max-width:560px){.shortcuts{grid-template-columns:repeat(2,minmax(0,1fr))}main{padding-top:44px}h1{font-size:25px}.tile{gap:10px;padding:11px}}
-</style></head><body data-theme="__THEME__" data-fondo="__BACKGROUND__">
-<video id="wallpaper-video" autoplay muted loop playsinline hidden></video><div id="wallpaper-image" hidden aria-hidden="true"></div><div id="wallpaper-overlay" aria-hidden="true"></div>
+</style></head><body data-theme="__THEME__" data-fondo="__BACKGROUND__" style="--accent:__ACCENT__;--focus:__ACCENT__">
+<video id="wallpaper-video" autoplay muted loop playsinline hidden></video><div id="wallpaper-image" hidden aria-hidden="true"></div>
 <main>
  <header class="intro">
   <div class="mark" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M4.5 8h8l4 7-4.5 5M19.5 8l-7 4-8-1"/></svg></div>
@@ -281,7 +321,8 @@ body[data-theme="claro"] .tile .tile-icon{color:var(--accent)}
  </nav>
 </main>
   <script>
-function actualizarAccionBusqueda(accion){document.getElementById('home-search').action=accion}
+function actualizarAccionBusqueda(plantilla){const form=document.getElementById('home-search'),input=form.querySelector('input[name=q]');form.onsubmit=e=>{e.preventDefault();location.href=plantilla.replace('{searchTerms}',encodeURIComponent(input.value.trim()))}}
+actualizarAccionBusqueda(__SEARCH_TEMPLATE__);
 const videoFondo=document.getElementById('wallpaper-video'), imagenFondo=document.getElementById('wallpaper-image'), estadoFondo=document.getElementById('wallpaper-status');
 let fuenteActiva='', solicitudFondo=0;
 function restaurarFondo(mensaje,solicitud){
@@ -292,8 +333,9 @@ function restaurarFondo(mensaje,solicitud){
  fuenteActiva='';
  estadoFondo.textContent=mensaje;estadoFondo.hidden=false;
 }
-function actualizarApariencia(tema,fondo,tipo,fuente){
+function actualizarApariencia(tema,fondo,tipo,fuente,acento){
  document.body.dataset.theme=tema;
+  if(/^#[0-9a-fA-F]{6}$/.test(acento)){document.body.style.setProperty('--accent',acento);document.body.style.setProperty('--focus',acento)}
  document.body.dataset.fondo=fondo;
  const clave=tipo+'\n'+fuente;
  if(clave===fuenteActiva)return;
@@ -304,7 +346,7 @@ function actualizarApariencia(tema,fondo,tipo,fuente){
   imagen.onload=()=>{
    if(solicitud!==solicitudFondo)return;
    document.body.dataset.wallpaperKind=tipo;
-   imagenFondo.style.backgroundImage='var(--wallpaper-tint),url('+JSON.stringify(fuente)+')';
+   imagenFondo.style.backgroundImage='url('+JSON.stringify(fuente)+')';
    imagenFondo.hidden=false;
    estadoFondo.hidden=true
   };
@@ -325,10 +367,11 @@ function actualizarApariencia(tema,fondo,tipo,fuente){
   estadoFondo.hidden=true;fuenteActiva=clave
  }
 }
-actualizarApariencia(document.body.dataset.theme,document.body.dataset.fondo,__WALLPAPER_KIND__,__WALLPAPER_SOURCE__);
+actualizarApariencia(document.body.dataset.theme,document.body.dataset.fondo,__WALLPAPER_KIND__,__WALLPAPER_SOURCE__,document.body.dataset.accent);
   </script>
 </body></html>"#;
 
+#[cfg(test)]
 const CONFIGURACION_HTML: &str = r#"<!doctype html>
 <html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Configuración</title>
@@ -347,7 +390,7 @@ main>p,.hint,#status{color:var(--muted)}
 select{width:min(360px,100%);height:42px;padding:0 12px;border:1px solid var(--border);border-radius:10px;background:var(--control-bg);color:var(--input-text);font:14px 'Segoe UI',sans-serif}
 select:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 #status{min-height:22px;margin:13px 0 0;font-size:12px}#status.error{color:var(--error)}#status.ok{color:var(--success)}
-</style></head><body data-theme="__THEME__">
+</style></head><body data-theme="__THEME__" style="--accent:__ACCENT__;--focus:__ACCENT__">
 <main>
  <div class="eyebrow">Navegador</div><h1>Configuración</h1>
  <p>Personaliza cómo buscas y navegas. Tus preferencias se guardan en este dispositivo.</p>
@@ -358,14 +401,36 @@ select:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
   <select id="search-engine" aria-label="Motor de búsqueda"><option value="google">Google</option><option value="duckduckgo">DuckDuckGo</option></select>
   <p id="status" role="status" aria-live="polite">Preferencia guardada en este dispositivo.</p>
  </section>
+ <section class="card" aria-labelledby="security-heading">
+  <h2 id="security-heading">Formularios y contraseñas</h2>
+  <p class="hint">WebView2 puede completar formularios y ofrecer guardar contraseñas nuevas. El ajuste solo afecta a este perfil de Navegador.</p>
+  <label><input id="autofill-enabled" type="checkbox" __AUTOFILL__> Autorrellenar datos de formularios</label>
+  <label><input id="password-save-enabled" type="checkbox" __PASSWORD_SAVE__> Guardar y completar contraseñas nuevas</label>
+ </section>
 </main>
 <script>
 const selector=document.getElementById('search-engine'), estado=document.getElementById('status');
 function informarConfiguracion(ok,mensaje){estado.textContent=mensaje;estado.className=ok?'ok':'error'}
-function actualizarApariencia(tema){document.body.dataset.theme=tema}
+function actualizarApariencia(tema,fondo,tipo,fuente,acento){document.body.dataset.theme=tema;if(/^#[0-9a-fA-F]{6}$/.test(acento)){document.body.style.setProperty('--accent',acento);document.body.style.setProperty('--focus',acento)}}
 selector.value='__SEARCH_ENGINE__';
 selector.addEventListener('change',()=>{estado.className='';estado.textContent='Guardando…';window.ipc.postMessage('motor:'+selector.value)});
+const auto=document.getElementById('autofill-enabled'),passwords=document.getElementById('password-save-enabled');
+auto.addEventListener('change',()=>window.ipc.postMessage('autofill:'+(auto.checked?'true':'false')));
+passwords.addEventListener('change',()=>window.ipc.postMessage('passwords:'+(passwords.checked?'true':'false')));
 </script></body></html>"#;
+
+const CONFIGURACION_HTML_V2: &str = r##"<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Configuración</title>
+<style>
+:root{color-scheme:dark;--text:#edf3ff;--muted:#aebbd0;--accent:#91bfff;--canvas:#111722;--surface:#1c2634;--surface2:#263244;--input:#151d29;--border:#ffffff1a;--focus:#78a9ff;--ok:#9de0c8;--error:#ff9a9a}
+body[data-theme="claro"]{color-scheme:light;--text:#172033;--muted:#4b596f;--accent:#275d95;--canvas:#f3f6fb;--surface:#fff;--surface2:#eef2f7;--input:#fff;--border:#748397;--focus:#1d5fa8;--ok:#176b4b;--error:#a12626}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:var(--canvas);color:var(--text);font:14px 'Segoe UI',sans-serif}.layout{display:grid;grid-template-columns:230px minmax(0,1fr);min-height:100vh}.rail{position:sticky;top:0;height:100vh;padding:26px 13px;border-right:1px solid var(--border);background:var(--surface)}.brand{padding:0 12px 24px;font-size:18px;font-weight:650}.nav{display:grid;gap:4px}.nav a{padding:11px 12px;border-radius:9px;color:var(--muted);text-decoration:none}.nav a:hover,.nav a.active{background:var(--surface2);color:var(--text)}main{width:min(900px,100%);padding:40px clamp(18px,5vw,60px) 70px}.eyebrow{color:var(--accent);font-size:11px;font-weight:650;letter-spacing:.1em;text-transform:uppercase}h1{margin:8px 0 5px;font-size:30px}main>p{margin:0;color:var(--muted);line-height:1.5}.toolbar{position:sticky;top:0;z-index:2;padding:17px 0;background:var(--canvas)}input[type=search]{width:100%;height:42px;padding:0 13px;border:1px solid var(--border);border-radius:10px;background:var(--input);color:var(--text);font:14px 'Segoe UI',sans-serif}.group{scroll-margin-top:75px;margin:12px 0 30px}.group h2{margin:0 0 10px;font-size:20px}.card{display:grid;grid-template-columns:minmax(0,1fr) minmax(190px,270px);align-items:center;gap:20px;margin-top:9px;padding:17px 19px;border:1px solid var(--border);border-radius:13px;background:var(--surface)}.card[hidden],.group[hidden]{display:none}.copy h3{margin:0 0 5px;font-size:14px}.hint{margin:0;color:var(--muted);font-size:12px;line-height:1.5}.control{justify-self:stretch}.control select,.control input[type=text]{width:100%;height:38px;padding:0 10px;border:1px solid var(--border);border-radius:9px;background:var(--input);color:var(--text);font:13px 'Segoe UI',sans-serif}.toggle{display:flex;align-items:center;gap:9px;cursor:pointer}.toggle input{width:18px;height:18px;accent-color:var(--accent)}.quick-link{padding:9px 12px;border:1px solid var(--border);border-radius:9px;background:var(--surface2);color:var(--text);cursor:pointer}.quick-link:hover{border-color:var(--accent)}#status{min-height:20px;color:var(--muted);font-size:12px}#status.error{color:var(--error)}#status.ok{color:var(--ok)}
+@media(max-width:740px){.layout{grid-template-columns:1fr}.rail{position:relative;height:auto;padding:14px;border-right:0;border-bottom:1px solid var(--border)}.brand{padding:0 5px 10px}.nav{grid-template-columns:repeat(2,1fr)}main{padding:24px 15px 50px}.card{grid-template-columns:1fr;gap:12px}}
+</style></head><body data-theme="__THEME__" style="--accent:__ACCENT__;--focus:__ACCENT__"><div class="layout"><aside class="rail"><div class="brand">Configuración</div><nav class="nav" aria-label="Categorías"><a href="#general" class="active">General</a><a href="#appearance">Apariencia</a><a href="#privacy">Privacidad y seguridad</a><a href="#data">Perfiles y datos</a><a href="#system">Sistema</a></nav></aside><main><div class="eyebrow">Navegador</div><h1>Configuración</h1><p>Preferencias de este perfil. Busca una opción o entra por categoría.</p><div class="toolbar"><input id="settings-search" type="search" placeholder="Buscar configuración" aria-label="Buscar configuración"></div>
+<section id="general" class="group"><h2>General</h2><article class="card" data-search="búsqueda motor buscador"><div class="copy"><h3>Motor de búsqueda</h3><p class="hint">Se usa en la barra de direcciones y en nueva pestaña.</p></div><div class="control"><select id="search-engine">__SEARCH_OPTIONS__</select></div></article><article class="card" data-search="proveedor motor búsqueda personalizado plantilla"><div class="copy"><h3>Agregar proveedor</h3><p class="hint">Pega una plantilla HTTPS que incluya {searchTerms}. Los motores se guardan en este perfil.</p></div><div class="control"><input id="provider-name" type="text" maxlength="60" placeholder="Nombre (p. ej. Ecosia)"><input id="provider-template" type="text" maxlength="2048" placeholder="https://…/?q={searchTerms}"><button id="provider-add" class="quick-link" type="button">Agregar motor</button><div id="provider-list"></div></div></article><article class="card" data-search="inicio sesión pestañas nueva"><div class="copy"><h3>Al iniciar</h3><p class="hint">Abre nueva pestaña o continúa con las pestañas anteriores.</p></div><div class="control"><select id="startup-mode"><option value="nueva">Abrir nueva pestaña</option><option value="sesion">Continuar donde lo dejé</option></select></div></article></section>
+<section id="appearance" class="group"><h2>Apariencia</h2><article class="card" data-search="tema color fondo wallpaper personalización"><div class="copy"><h3>Tema, color y fondo</h3><p class="hint">Tema claro u oscuro, acento, fondos y paquetes visuales.</p></div><div class="control"><button class="quick-link" onclick="window.ipc.postMessage('config:sidebar:appearance')">Abrir personalización</button></div></article></section>
+<section id="privacy" class="group"><h2>Privacidad y seguridad</h2><article class="card" data-search="anuncios rastreadores filtros"><div class="copy"><h3>Bloqueo de anuncios y rastreadores</h3><p class="hint">Usa las listas de filtros instaladas para solicitudes web.</p></div><label class="toggle control"><input id="adblock-enabled" type="checkbox" __ADBLOCK__> Activado</label></article><article class="card" data-search="autorrelleno formularios"><div class="copy"><h3>Autorrelleno de formularios</h3><p class="hint">Permite a WebView2 completar datos de formularios.</p></div><label class="toggle control"><input id="autofill-enabled" type="checkbox" __AUTOFILL__> Activado</label></article><article class="card" data-search="contraseñas guardar"><div class="copy"><h3>Guardar contraseñas nuevas</h3><p class="hint">Permite a WebView2 ofrecer guardar y completar credenciales.</p></div><label class="toggle control"><input id="password-save-enabled" type="checkbox" __PASSWORD_SAVE__> Activado</label></article><article class="card" data-search="borrar cookies caché historial"><div class="copy"><h3>Datos de navegación</h3><p class="hint">Borra el historial y solicita a WebView2 limpiar caché y cookies.</p></div><button id="clear-data" class="quick-link control">Borrar datos…</button></article></section>
+<section id="data" class="group"><h2>Perfiles y datos</h2><article class="card" data-search="importar exportar copia sincronizar"><div class="copy"><h3>Migración y copias</h3><p class="hint">Detecta perfiles, importa datos compatibles y administra copias locales.</p></div><button class="quick-link control" onclick="window.ipc.postMessage('config:sidebar:data')">Abrir datos y perfiles</button></article></section><section id="system" class="group"><h2>Sistema</h2><article class="card" data-search="webview2 motor extensiones"><div class="copy"><h3>Compatibilidad del motor</h3><p class="hint">Las funciones disponibles dependen de Microsoft Edge WebView2 y de sus APIs para aplicaciones de escritorio.</p></div><span class="hint control">Microsoft Edge WebView2</span></article></section><p id="status" role="status" aria-live="polite">Preferencias guardadas en este dispositivo.</p></main></div>
+<script>const $=id=>document.getElementById(id),estado=$('status');function informarConfiguracion(ok,m){estado.textContent=m;estado.className=ok?'ok':'error'}function actualizarApariencia(t,f,k,s,a){document.body.dataset.theme=t;if(/^#[0-9a-fA-F]{6}$/.test(a)){document.body.style.setProperty('--accent',a);document.body.style.setProperty('--focus',a)}}$('search-engine').value='__SEARCH_ENGINE__';$('startup-mode').value='__STARTUP_MODE__';let providers=JSON.parse(__PROVIDERS_JSON__);function renderProviders(){const host=$('provider-list');host.replaceChildren();for(const p of providers.filter(x=>x.id.startsWith('custom-'))){const row=document.createElement('div');row.style.cssText='display:flex;align-items:center;gap:5px;margin-top:5px';const name=document.createElement('span');name.textContent=p.nombre;name.style.flex='1';const del=document.createElement('button');del.className='quick-link';del.textContent='Quitar';del.onclick=()=>window.ipc.postMessage('motor:remove:'+p.id);row.append(name,del);host.append(row)}}function actualizarProveedores(data,selected){providers=data;const select=$('search-engine');select.replaceChildren(...providers.map(p=>{const option=document.createElement('option');option.value=p.id;option.textContent=p.nombre;return option}));select.value=selected;renderProviders()}renderProviders();function sendSetting(key,value){estado.className='';estado.textContent='Guardando…';window.ipc.postMessage(key+':'+value)}$('search-engine').onchange=e=>window.ipc.postMessage('motor:'+e.target.value);$('provider-add').onclick=()=>{const name=$('provider-name').value.trim(),template=$('provider-template').value.trim();if(!name||!template){informarConfiguracion(false,'Completa el nombre y la plantilla del motor.');return}window.ipc.postMessage('motor:add:'+JSON.stringify([name,template]))};$('startup-mode').onchange=e=>sendSetting('inicio',e.target.value);for(const [id,key] of [['adblock-enabled','bloqueador'],['autofill-enabled','autofill'],['password-save-enabled','password_save']])$(id).onchange=e=>sendSetting(key,e.target.checked?'true':'false');$('clear-data').onclick=()=>{if(confirm('¿Borrar el historial, la caché y las cookies de este perfil?'))window.ipc.postMessage('borrar')};const input=$('settings-search'),cards=[...document.querySelectorAll('.card[data-search]')],nav=[...document.querySelectorAll('.nav a')];input.oninput=()=>{const q=input.value.trim().toLocaleLowerCase();for(const c of cards)c.hidden=!!q&&!((c.dataset.search+' '+c.innerText).toLocaleLowerCase().includes(q));for(const g of document.querySelectorAll('.group'))g.hidden=!!q&&!g.querySelector('.card:not([hidden])')};const obs=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting)nav.forEach(a=>a.classList.toggle('active',a.hash==='#'+e.target.id))}),{rootMargin:'-20% 0px -70% 0px'});document.querySelectorAll('.group').forEach(g=>obs.observe(g));</script></body></html>"##;
 
 const ATAJOS: &str = r#"addEventListener('keydown',e=>{const k=e.key.toLowerCase();
 if(e.isTrusted&&e.ctrlKey&&'ltw'.includes(k)){e.preventDefault();window.ipc.postMessage('k:'+(k==='t'&&e.shiftKey?'T':k))}},true);"#;
@@ -396,34 +461,85 @@ enum Evento {
     WallpaperImported(Result<FondoPersonalizado, String>),
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum Buscador {
-    #[default]
-    Google,
-    DuckDuckGo,
+static PERFIL_ACTUAL: OnceLock<String> = OnceLock::new();
+static BLOQUEADOR_ACTIVO: AtomicBool = AtomicBool::new(true);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Buscador {
+    id: String,
+    nombre: String,
+    plantilla: String,
+}
+
+impl Default for Buscador {
+    fn default() -> Self {
+        Self::google()
+    }
 }
 
 impl Buscador {
-    fn id(self) -> &'static str {
-        match self {
-            Self::Google => "google",
-            Self::DuckDuckGo => "duckduckgo",
+    fn google() -> Self {
+        Self {
+            id: "google".into(),
+            nombre: "Google".into(),
+            plantilla: "https://www.google.com/search?q={searchTerms}".into(),
         }
     }
-
+    fn duckduckgo() -> Self {
+        Self {
+            id: "duckduckgo".into(),
+            nombre: "DuckDuckGo".into(),
+            plantilla: "https://duckduckgo.com/?q={searchTerms}".into(),
+        }
+    }
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn accion(&self) -> &str {
+        &self.plantilla
+    }
+    fn form_action(&self) -> &str {
+        self.plantilla.split('?').next().unwrap_or(&self.plantilla)
+    }
+    fn lista() -> Vec<Self> {
+        let mut list = vec![Self::google(), Self::duckduckgo()];
+        if let Ok(Some(raw)) = cargar_valor_configuracion("motores_personalizados") {
+            if let Ok(extra) = serde_json::from_str::<Vec<Self>>(&raw) {
+                list.extend(extra.into_iter().filter(Self::valido));
+            }
+        }
+        list
+    }
+    fn valido(&self) -> bool {
+        self.id.starts_with("custom-")
+            && !self.nombre.trim().is_empty()
+            && self.nombre.len() <= 60
+            && !self
+                .nombre
+                .chars()
+                .any(|c| c.is_control() || c == '<' || c == '>')
+            && self.plantilla.len() <= 2048
+            && !self.plantilla.chars().any(char::is_control)
+            && self.plantilla.matches("{searchTerms}").count() == 1
+            && self
+                .plantilla
+                .replace("{searchTerms}", "consulta")
+                .parse::<url::Url>()
+                .is_ok_and(|url| {
+                    url.scheme() == "https"
+                        && url.host_str().is_some()
+                        && url.username().is_empty()
+                        && url.password().is_none()
+                })
+    }
     fn desde_id(id: &str) -> Option<Self> {
-        match id {
-            "google" => Some(Self::Google),
-            "duckduckgo" => Some(Self::DuckDuckGo),
-            _ => None,
-        }
+        Self::lista().into_iter().find(|provider| provider.id == id)
     }
-
-    fn accion(self) -> &'static str {
-        match self {
-            Self::Google => "https://www.google.com/search",
-            Self::DuckDuckGo => "https://duckduckgo.com/",
-        }
+    fn guardar_lista(list: &[Self]) -> std::io::Result<()> {
+        guardar_valor_configuracion(
+            "motores_personalizados",
+            &serde_json::to_string(list).unwrap_or_else(|_| "[]".into()),
+        )
     }
 }
 
@@ -620,6 +736,9 @@ fn bloquear(vista: &WebView, motor: Rc<Engine>) -> windows::core::Result<()> {
     let web = vista.webview();
     let entorno = vista.environment();
     let manejador = WebResourceRequestedEventHandler::create(Box::new(move |origen, args| {
+        if !BLOQUEADOR_ACTIVO.load(Ordering::Relaxed) {
+            return Ok(());
+        }
         let (Some(origen), Some(args)) = (origen, args) else {
             return Ok(());
         };
@@ -693,6 +812,7 @@ fn crear_vista(
     let mut builder = WebViewBuilder::new()
         // Reutiliza el entorno de la barra: un solo proceso navegador, caché y cookies compartidos.
         .with_environment(entorno.clone())
+        .with_general_autofill_enabled(cargar_booleano("autofill", true))
         .with_bounds(areas(window, panel_abierto).1);
     if url == INICIO {
         let directorio_fondos = carpeta().join("Fondos");
@@ -790,6 +910,13 @@ fn crear_vista(
             NewWindowResponse::Deny
         })
         .build_as_child(window)?;
+    if let Err(error) = configurar_opciones_formularios(
+        &vista,
+        cargar_booleano("autofill", true),
+        cargar_booleano("password_save", false),
+    ) {
+        eprintln!("No se pudo configurar el guardado de contraseñas: {error}");
+    }
     registrar_favicon(&vista, proxy, id);
     // Primero el bloqueador y después la carga, para filtrar desde el inicio.
     if let Err(e) = bloquear(&vista, motor.clone()) {
@@ -825,7 +952,7 @@ fn asegurar_vista(
         window,
         proxy,
         motor,
-        buscador,
+        buscador.clone(),
         tema,
         fondo,
         fondo_personalizado,
@@ -849,10 +976,49 @@ fn asegurar_vista(
 }
 
 fn carpeta() -> PathBuf {
-    let dir =
-        PathBuf::from(std::env::var("APPDATA").unwrap_or_else(|_| ".".into())).join("Navegador");
+    let id = PERFIL_ACTUAL
+        .get()
+        .map(String::as_str)
+        .unwrap_or(profiles::DEFAULT_PROFILE_ID);
+    let dir = profiles::roaming_profile_dir(id);
     let _ = fs::create_dir_all(&dir);
     dir
+}
+
+fn abrir_perfil(id: &str) -> Result<(), String> {
+    if id
+        == PERFIL_ACTUAL
+            .get()
+            .map(String::as_str)
+            .unwrap_or(profiles::DEFAULT_PROFILE_ID)
+    {
+        return Ok(());
+    }
+    let executable = std::env::current_exe()
+        .map_err(|error| format!("No se encontró el ejecutable del navegador: {error}"))?;
+    std::process::Command::new(executable)
+        .arg("--profile")
+        .arg(id)
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| format!("No se pudo abrir el perfil: {error}"))
+}
+
+fn configurar_opciones_formularios(
+    webview: &WebView,
+    autofill: bool,
+    passwords: bool,
+) -> Result<(), String> {
+    let core = webview.webview();
+    let settings = unsafe { core.Settings() }
+        .map_err(|error| format!("No se pudo abrir la configuración WebView2: {error}"))?;
+    let settings = settings
+        .cast::<ICoreWebView2Settings4>()
+        .map_err(|error| format!("Este runtime no ofrece el control de contraseñas: {error}"))?;
+    unsafe { settings.SetIsGeneralAutofillEnabled(autofill) }
+        .map_err(|error| format!("No se pudo cambiar el autorrelleno: {error}"))?;
+    unsafe { settings.SetIsPasswordAutosaveEnabled(passwords) }
+        .map_err(|error| format!("No se pudo cambiar el guardado de contraseñas: {error}"))
 }
 
 fn version_runtime(entorno: &ICoreWebView2Environment) -> Result<String, String> {
@@ -1105,6 +1271,23 @@ fn instalar_extension(
         .map_err(|error| format!("No se pudo instalar la extensión local: {error}"))
 }
 
+fn inspeccionar_siguiente_extension(
+    queue: &mut VecDeque<PathBuf>,
+    proxy: &EventLoopProxy<Evento>,
+    lateral: &WebView,
+) {
+    if let Some(path) = queue.pop_front() {
+        let proxy = proxy.clone();
+        std::thread::spawn(move || {
+            let result = extensions::inspect_folder(&path);
+            let _ = proxy.send_event(Evento::ExtensionPreview(result));
+        });
+    } else {
+        let _ = lateral
+            .evaluate_script("extensionStatus('Terminó la revisión de extensiones migradas.')");
+    }
+}
+
 fn pagina_inicio(
     buscador: Buscador,
     tema: Tema,
@@ -1114,8 +1297,10 @@ fn pagina_inicio(
     let kind = fondo_personalizado.map_or("ninguno", FondoPersonalizado::tipo);
     let source = fondo_personalizado.map_or("", FondoPersonalizado::fuente);
     PAGINA_INICIO
-        .replace("__SEARCH_ACTION__", buscador.accion())
+        .replace("__SEARCH_ACTION__", &html_escape(buscador.form_action()))
+        .replace("__SEARCH_TEMPLATE__", &cadena_js(buscador.accion()))
         .replace("__THEME__", tema.id())
+        .replace("__ACCENT__", &cargar_acento())
         .replace("__BACKGROUND__", fondo.id())
         .replace("__WALLPAPER_KIND__", &cadena_js(kind))
         .replace("__WALLPAPER_SOURCE__", &cadena_js(source))
@@ -1159,7 +1344,9 @@ fn es_favicon_automatico(uri: &Uri) -> bool {
 }
 
 fn render_barra(tema: Tema) -> String {
-    BARRA.replace("__THEME__", tema.id())
+    BARRA
+        .replace("__THEME__", tema.id())
+        .replace("__ACCENT__", &cargar_acento())
 }
 
 fn render_lateral(tema: Tema, fondo: FondoInicio) -> String {
@@ -1176,14 +1363,113 @@ fn render_lateral(tema: Tema, fondo: FondoInicio) -> String {
         .join("");
     sidebar::HTML
         .replace("__THEME__", tema.id())
+        .replace("__ACCENT__", &cargar_acento())
         .replace("__BACKGROUND_OPTIONS__", &options)
         .replace("__BACKGROUND__", fondo.id())
 }
 
 fn pagina_configuracion(buscador: Buscador, tema: Tema) -> String {
-    CONFIGURACION_HTML
+    let providers = Buscador::lista();
+    let options = providers
+        .iter()
+        .map(|p| {
+            format!(
+                "<option value=\"{}\">{}</option>",
+                html_escape(&p.id),
+                html_escape(&p.nombre)
+            )
+        })
+        .collect::<String>();
+    let providers_json = serde_json::to_string(&providers).unwrap_or_else(|_| "[]".into());
+    CONFIGURACION_HTML_V2
         .replace("__SEARCH_ENGINE__", buscador.id())
+        .replace("__SEARCH_OPTIONS__", &options)
+        .replace("__PROVIDERS_JSON__", &cadena_js(&providers_json))
         .replace("__THEME__", tema.id())
+        .replace("__ACCENT__", &cargar_acento())
+        .replace(
+            "__STARTUP_MODE__",
+            if cargar_valor_configuracion("inicio")
+                .ok()
+                .flatten()
+                .as_deref()
+                == Some("nueva")
+            {
+                "nueva"
+            } else {
+                "sesion"
+            },
+        )
+        .replace(
+            "__ADBLOCK__",
+            if cargar_booleano("bloqueador", true) {
+                "checked"
+            } else {
+                ""
+            },
+        )
+        .replace(
+            "__AUTOFILL__",
+            if cargar_booleano("autofill", true) {
+                "checked"
+            } else {
+                ""
+            },
+        )
+        .replace(
+            "__PASSWORD_SAVE__",
+            if cargar_booleano("password_save", false) {
+                "checked"
+            } else {
+                ""
+            },
+        )
+}
+
+fn html_escape(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
+fn cargar_booleano(clave: &str, valor_por_defecto: bool) -> bool {
+    match cargar_valor_configuracion(clave).ok().flatten().as_deref() {
+        Some("true") => true,
+        Some("false") => false,
+        _ => valor_por_defecto,
+    }
+}
+
+fn message_bool(message: &str, key: &str) -> Option<bool> {
+    match message.strip_prefix(&format!("{key}:"))? {
+        "true" => Some(true),
+        "false" => Some(false),
+        _ => None,
+    }
+}
+
+fn cargar_acento() -> String {
+    let id = cargar_valor_configuracion("acento")
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    match id.as_str() {
+        "violeta" => "#8a61c9".into(),
+        "esmeralda" => "#167b55".into(),
+        "coral" => "#b44352".into(),
+        "cian" => "#087a83".into(),
+        value if acento_valido(value) => value.to_string(),
+        _ => "#83b7ff".into(),
+    }
+}
+
+fn acento_valido(value: &str) -> bool {
+    value.len() == 7
+        && value.starts_with('#')
+        && value[1..].bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 fn cargar_valor_configuracion(clave: &str) -> Result<Option<String>, std::io::Error> {
@@ -1243,8 +1529,43 @@ fn cargar_buscador() -> Buscador {
     }
 }
 
-fn guardar_buscador(buscador: Buscador) -> std::io::Result<()> {
+fn guardar_buscador(buscador: &Buscador) -> std::io::Result<()> {
     guardar_valor_configuracion("motor", buscador.id())
+}
+
+fn agregar_motor(nombre: &str, plantilla: &str) -> Result<Buscador, String> {
+    let provider = Buscador {
+        id: format!("custom-{:x}", rand::random::<u64>()),
+        nombre: nombre.trim().to_string(),
+        plantilla: plantilla.trim().to_string(),
+    };
+    if !provider.valido() {
+        return Err("Usa un nombre corto y una URL HTTPS con exactamente un {searchTerms}.".into());
+    }
+    let mut custom = Buscador::lista()
+        .into_iter()
+        .filter(|p| p.id.starts_with("custom-"))
+        .collect::<Vec<_>>();
+    if custom.len() >= 20 {
+        return Err("Este perfil ya tiene 20 motores personalizados.".into());
+    }
+    custom.push(provider.clone());
+    Buscador::guardar_lista(&custom).map_err(|e| format!("No se pudo guardar el motor: {e}"))?;
+    Ok(provider)
+}
+
+fn quitar_motor(id: &str) -> Result<(), String> {
+    let mut custom = Buscador::lista()
+        .into_iter()
+        .filter(|p| p.id.starts_with("custom-"))
+        .collect::<Vec<_>>();
+    let before = custom.len();
+    custom.retain(|p| p.id != id);
+    if custom.len() == before {
+        return Err("Ese motor personalizado ya no existe.".into());
+    }
+    Buscador::guardar_lista(&custom).map_err(|e| format!("No se pudo quitar el motor: {e}"))?;
+    Ok(())
 }
 
 fn cargar_tema() -> Tema {
@@ -1302,11 +1623,12 @@ fn actualizar_apariencia_vistas(
     fondo_personalizado: Option<&FondoPersonalizado>,
 ) {
     let script = format!(
-        "actualizarApariencia({},{},{},{})",
+        "actualizarApariencia({},{},{},{},{})",
         cadena_js(tema.id()),
         cadena_js(fondo.id()),
         cadena_js(fondo_personalizado.map_or("ninguno", FondoPersonalizado::tipo)),
-        cadena_js(fondo_personalizado.map_or("", FondoPersonalizado::fuente))
+        cadena_js(fondo_personalizado.map_or("", FondoPersonalizado::fuente)),
+        cadena_js(&cargar_acento())
     );
     let _ = barra.evaluate_script(&script);
     let _ = lateral.evaluate_script(&script);
@@ -1344,12 +1666,13 @@ fn informar_fondo(
     personalizado: Option<&FondoPersonalizado>,
 ) {
     let _ = lateral.evaluate_script(&format!(
-        "informarFondo({},{},{},{},{})",
+        "informarFondo({},{},{},{},{},{})",
         ok,
         cadena_js(mensaje),
         cadena_js(tema.id()),
         cadena_js(fondo.id()),
-        cadena_js(personalizado.map_or("ninguno", FondoPersonalizado::tipo))
+        cadena_js(personalizado.map_or("ninguno", FondoPersonalizado::tipo)),
+        cadena_js(&cargar_acento())
     ));
 }
 
@@ -1420,7 +1743,11 @@ fn completar(texto: &str, buscador: Buscador) -> Option<String> {
     if es_direccion {
         Some(format!("https://{texto}"))
     } else {
-        Some(format!("{}?q={}", buscador.accion(), codificar(texto)))
+        Some(
+            buscador
+                .accion()
+                .replace("{searchTerms}", &codificar(texto)),
+        )
     }
 }
 
@@ -1443,6 +1770,9 @@ fn cadena_js(texto: &str) -> String {
         match c {
             '"' => salida.push_str("\\\""),
             '\\' => salida.push_str("\\\\"),
+            '<' => salida.push_str("\\u003c"),
+            '>' => salida.push_str("\\u003e"),
+            '&' => salida.push_str("\\u0026"),
             c if c.is_control() || c == '\u{2028}' || c == '\u{2029}' => {
                 salida.push_str(&format!("\\u{:04x}", c as u32))
             }
@@ -1480,6 +1810,14 @@ fn icono_ventana() -> Result<Icon, Box<dyn std::error::Error>> {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut perfiles = profiles::load_or_create_default()?;
+    let perfil_id = profiles::profile_from_args()
+        .filter(|id| perfiles.iter().any(|perfil| &perfil.id == id))
+        .unwrap_or_else(|| profiles::DEFAULT_PROFILE_ID.into());
+    PERFIL_ACTUAL
+        .set(perfil_id.clone())
+        .map_err(|_| "No se pudo inicializar el perfil activo")?;
+    BLOQUEADOR_ACTIVO.store(cargar_booleano("bloqueador", true), Ordering::Relaxed);
     let event_loop = EventLoopBuilder::<Evento>::with_user_event().build();
     let window = WindowBuilder::new()
         .with_title("Navegador")
@@ -1491,21 +1829,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let proxy = event_loop.create_proxy();
     let p = proxy.clone();
     // WebView2's default data directory is not writable when installed in Program Files.
-    let app_local_data_dir = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .ok_or_else(|| {
-            std::io::Error::new(
-                std::io::ErrorKind::NotFound,
-                "LOCALAPPDATA no está definida como una ruta absoluta",
-            )
-        })?
-        .join("Navegador");
+    let app_local_data_dir = profiles::local_profile_dir(&perfil_id);
+    fs::create_dir_all(&app_local_data_dir)?;
     let webview_data_dir = app_local_data_dir.join("WebView2");
     fs::create_dir_all(&webview_data_dir)?;
     let mut web_context = WebContext::new(Some(webview_data_dir));
     let mut buscador = cargar_buscador();
     let mut tema = cargar_tema();
+    let mut acento = cargar_acento();
     let mut fondo = cargar_fondo_inicio();
     let token_fondo = format!(
         "{:032x}{:032x}",
@@ -1527,12 +1858,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
     let barra = WebViewBuilder::new_with_web_context(&mut web_context)
         .with_browser_extensions_enabled(true)
+        .with_general_autofill_enabled(cargar_booleano("autofill", true))
         .with_html(html_barra)
         .with_bounds(areas(&window, false).0)
         .with_ipc_handler(move |m| {
             let _ = p.send_event(Evento::Barra(m.body().clone()));
         })
         .build_as_child(&window)?;
+    if let Err(error) = configurar_opciones_formularios(
+        &barra,
+        cargar_booleano("autofill", true),
+        cargar_booleano("password_save", false),
+    ) {
+        eprintln!("No se pudo configurar el guardado de contraseñas: {error}");
+    }
     let entorno = barra.environment();
     let proxy_lateral = proxy.clone();
     let lateral = WebViewBuilder::new()
@@ -1556,7 +1895,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let motor = Rc::new(cargar_filtros());
     let mut historial = leer("historial.txt");
     let mut marcadores = leer("marcadores.txt");
+    let mut fuentes_migracion: Vec<migration::SourceProfile> = Vec::new();
     let mut sesion = leer("sesion.txt");
+    if cargar_valor_configuracion("inicio")
+        .ok()
+        .flatten()
+        .as_deref()
+        == Some("nueva")
+    {
+        sesion.clear();
+    }
     migrar_inicio_antiguo(&mut sesion);
     if sesion.is_empty() {
         sesion.push((INICIO.into(), "Nueva pestaña".into()));
@@ -1589,13 +1937,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut minimizada = window.is_minimized();
     let mut actualizacion_pendiente = None;
     let mut extension_pendiente: Option<PendingExtension> = None;
+    let mut cola_extensiones_migracion: VecDeque<PathBuf> = VecDeque::new();
     asegurar_vista(
         &mut pestanas,
         activa,
         &window,
         &proxy,
         &motor,
-        buscador,
+        buscador.clone(),
         tema,
         fondo,
         fondo_personalizado.as_ref(),
@@ -1612,6 +1961,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
         let mut abrir: Option<String> = None;
+        let mut abrir_multiples: Vec<String> = Vec::new();
         let mut cerrar: Option<usize> = None;
         let mut sugerencias = false;
         let mut refrescar = false;
@@ -1624,21 +1974,47 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 refrescar = true;
             }
             Event::UserEvent(Evento::Configuracion(id, mensaje)) => {
-                let Some(nuevo) = mensaje.strip_prefix("motor:").and_then(Buscador::desde_id)
-                else {
-                    return;
-                };
-                buscador = nuevo;
-                let (guardado, resultado) = match guardar_buscador(nuevo) {
-                    Ok(()) => (
-                        true,
-                        "Preferencia guardada en este dispositivo.".to_string(),
-                    ),
-                    Err(e) => {
-                        eprintln!("No se pudo guardar la configuración: {e}");
-                        (false, format!("No se pudo guardar la preferencia: {e}"))
+                let (guardado, resultado) = if let Some(raw)=mensaje.strip_prefix("motor:add:") {
+                    match serde_json::from_str::<Vec<String>>(raw) {
+                        Ok(data) if data.len()==2 => match agregar_motor(&data[0],&data[1]) {
+                            Ok(provider)=>{buscador=provider;match guardar_buscador(&buscador){Ok(())=>(true,format!("{} quedó como motor de búsqueda.",buscador.nombre)),Err(e)=>(false,format!("El motor se agregó, pero no se pudo activar: {e}"))}},
+                            Err(error)=>(false,error),
+                        },
+                        _=>(false,"Datos del motor no válidos.".into()),
                     }
-                };
+                } else if let Some(id_motor)=mensaje.strip_prefix("motor:remove:") {
+                    match quitar_motor(id_motor){Ok(())=>{if buscador.id==id_motor{buscador=Buscador::google();let _=guardar_buscador(&buscador);}(true,"Motor personalizado eliminado.".into())},Err(error)=>(false,error)}
+                } else if let Some(nuevo) = mensaje.strip_prefix("motor:").and_then(Buscador::desde_id) {
+                    buscador = nuevo;
+                    match guardar_buscador(&buscador) { Ok(()) => (true, "Preferencia guardada en este dispositivo.".to_string()), Err(e) => (false, format!("No se pudo guardar la preferencia: {e}")) }
+                } else if let Some(mode) = mensaje.strip_prefix("inicio:").filter(|mode| matches!(*mode, "nueva" | "sesion")) {
+                    match guardar_valor_configuracion("inicio", mode) { Ok(()) => (true, "Preferencia guardada. Se aplicará al próximo inicio.".into()), Err(e) => (false, format!("No se pudo guardar la preferencia: {e}")) }
+                } else if let Some(enabled) = message_bool(&mensaje, "bloqueador") {
+                    BLOQUEADOR_ACTIVO.store(enabled, Ordering::Relaxed);
+                    match guardar_valor_configuracion("bloqueador", if enabled {"true"} else {"false"}) { Ok(()) => (true, if enabled {"Bloqueo activado.".into()} else {"Bloqueo desactivado.".into()}), Err(e) => (false, format!("No se pudo guardar la preferencia: {e}")) }
+                } else if mensaje == "borrar" {
+                    if let Some(view)=pestanas.iter().find(|tab|tab.id==id).and_then(|tab|tab.vista.as_ref()){let _=view.clear_all_browsing_data();}
+                    historial.clear();guardar("historial.txt",&historial);
+                    (true,"Historial, caché y cookies borrados para este perfil.".into())
+                } else if let Some(section)=mensaje.strip_prefix("config:sidebar:").filter(|id|matches!(*id,"appearance"|"data")) {
+                    panel_abierto=true;let (bar_bounds,page_bounds)=areas(&window,true);let _=barra.set_bounds(bar_bounds);let _=lateral.set_bounds(lateral_bounds(&window));for tab in &pestanas{if let Some(view)=&tab.vista{let _=view.set_bounds(page_bounds);}}let _=lateral.set_visible(true);let _=barra.evaluate_script("menuExpanded(true)");let _=lateral.evaluate_script(&format!("abrirSeccion('{}')",section));
+                    (true,"Se abrió el menú lateral correspondiente.".into())
+                } else if let Some((key, enabled)) = ["autofill", "password_save"].into_iter().find_map(|key| message_bool(&mensaje, key).map(|value|(key,value))) {
+                    match guardar_valor_configuracion(key, if enabled {"true"} else {"false"}) {
+                        Ok(()) => {
+                            let autofill=cargar_booleano("autofill",true);let passwords=cargar_booleano("password_save",false);
+                            let _=configurar_opciones_formularios(&barra,autofill,passwords);
+                            for tab in &pestanas { if let Some(view)=&tab.vista { let _=configurar_opciones_formularios(view,autofill,passwords); } }
+                            (true, if key=="password_save" {"Preferencia de contraseñas guardada.".to_string()} else {"Preferencia de autorrelleno guardada.".to_string()})
+                        },
+                        Err(error)=>(false,format!("No se pudo guardar la preferencia: {error}")),
+                    }
+                } else { return; };
+                if guardado && mensaje.starts_with("motor:") {
+                    let list=Buscador::lista();let serialized=serde_json::to_string(&list).unwrap_or_else(|_|"[]".into());
+                    if let Some(view)=pestanas.iter().find(|tab|tab.id==id).and_then(|tab|tab.vista.as_ref()){let _=view.evaluate_script(&format!("actualizarProveedores(JSON.parse({}),{})",cadena_js(&serialized),cadena_js(buscador.id())));}
+                    for tab in &pestanas { if tab.url==INICIO { if let Some(view)=&tab.vista {let _=view.evaluate_script(&format!("actualizarAccionBusqueda({})",cadena_js(buscador.accion())));} } }
+                }
                 if let Some(vista) = pestanas
                     .iter()
                     .find(|t| t.id == id)
@@ -1694,6 +2070,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                         "No se pudo mostrar la revisión de la extensión: {error}"
                                     ))
                                 ));
+                                if !cola_extensiones_migracion.is_empty() {
+                                    inspeccionar_siguiente_extension(&mut cola_extensiones_migracion, &proxy, &lateral);
+                                }
                             }
                         }
                     }
@@ -1704,6 +2083,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             "extensionStatus({},true)",
                             cadena_js(&error)
                         ));
+                        if !cola_extensiones_migracion.is_empty() {
+                            inspeccionar_siguiente_extension(&mut cola_extensiones_migracion, &proxy, &lateral);
+                        }
                     }
                 }
                 return;
@@ -1723,6 +2105,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 "extensionStatus({},true)",
                                 cadena_js(&error)
                             ));
+                            if !cola_extensiones_migracion.is_empty() {
+                                inspeccionar_siguiente_extension(&mut cola_extensiones_migracion, &proxy, &lateral);
+                            }
                         } else {
                             let _ = lateral.evaluate_script(
                                 "extensionStatus('Solicitando la instalación a WebView2…')",
@@ -1736,6 +2121,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             "extensionStatus({},true)",
                             cadena_js(&error)
                         ));
+                        if !cola_extensiones_migracion.is_empty() {
+                            inspeccionar_siguiente_extension(&mut cola_extensiones_migracion, &proxy, &lateral);
+                        }
                     }
                 }
                 return;
@@ -1828,6 +2216,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             &registro_extensiones,
                         );
                     }
+                }
+                if action == "instalar" && !cola_extensiones_migracion.is_empty() {
+                    inspeccionar_siguiente_extension(&mut cola_extensiones_migracion, &proxy, &lateral);
                 }
                 return;
             }
@@ -1935,8 +2326,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // SAFETY (GoBack, GoForward, Stop): mismo hilo que creó el WebView.
                 match m.as_str() {
                     "menu:ready" => {
+                        let perfiles_json =
+                            serde_json::to_string(&perfiles).unwrap_or_else(|_| "[]".into());
                         let _ = lateral.evaluate_script(&format!(
-                            "actualizarApariencia({},{},{},{});configurarExtensiones({},{},{})",
+                            "actualizarApariencia({},{},{},{},{});configurarExtensiones({},{},{});configurarPerfiles({},{})",
                             cadena_js(tema.id()),
                             cadena_js(fondo.id()),
                             cadena_js(
@@ -1949,10 +2342,209 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     .as_ref()
                                     .map_or("", FondoPersonalizado::fuente)
                             ),
+                            cadena_js(&acento),
                             soporte_extensiones,
                             cadena_js(&version_extensiones),
-                            cadena_js(&error_runtime_extensiones)
+                            cadena_js(&error_runtime_extensiones),
+                            perfiles_json,
+                            cadena_js(&perfil_id)
                         ));
+                        let saved_id=gist_sync::load_credentials(&carpeta().join("github-sync.dpapi")).ok().flatten().map(|(id,_)|id).unwrap_or_default();
+                        let _=lateral.evaluate_script(&format!("configurarGist({})",cadena_js(&saved_id)));
+                    }
+                    s if s.starts_with("perfil:abrir:") => {
+                        let id = s.strip_prefix("perfil:abrir:").unwrap_or_default();
+                        if perfiles.iter().any(|perfil| perfil.id == id)
+                            && let Err(error) = abrir_perfil(id)
+                        {
+                            let _ = lateral.evaluate_script(&format!(
+                                "estadoPerfiles({},true)",
+                                cadena_js(&error)
+                            ));
+                        }
+                    }
+                    s if s.starts_with("perfil:crear:") => {
+                        let resultado = s
+                            .strip_prefix("perfil:crear:")
+                            .and_then(|json| serde_json::from_str::<String>(json).ok())
+                            .ok_or_else(|| "No se pudo leer el nombre del perfil.".to_string())
+                            .and_then(|nombre| {
+                                profiles::create_profile(&nombre, &mut perfiles)
+                            });
+                        match resultado {
+                            Ok(perfil) => {
+                                let perfiles_json = serde_json::to_string(&perfiles)
+                                    .unwrap_or_else(|_| "[]".into());
+                                let _ = lateral.evaluate_script(&format!(
+                                    "configurarPerfiles({},{})",
+                                    perfiles_json,
+                                    cadena_js(&perfil_id)
+                                ));
+                                match abrir_perfil(&perfil.id) {
+                                    Ok(()) => {
+                                        let _ = lateral.evaluate_script(&format!(
+                                            "estadoPerfiles({},false)",
+                                            cadena_js(&format!("Abriendo el perfil {}…", perfil.name))
+                                        ));
+                                    }
+                                    Err(error) => {
+                                        let _ = lateral.evaluate_script(&format!(
+                                            "estadoPerfiles({},true)",
+                                            cadena_js(&error)
+                                        ));
+                                    }
+                                }
+                            }
+                            Err(error) => {
+                                let _ = lateral.evaluate_script(&format!(
+                                    "estadoPerfiles({},true)",
+                                    cadena_js(&error)
+                                ));
+                            }
+                        }
+                    }
+                    "migracion:detectar" => {
+                        fuentes_migracion = migration::discover();
+                        let json = serde_json::to_string(&fuentes_migracion).unwrap_or_else(|_| "[]".into());
+                        let _ = lateral.evaluate_script(&format!("mostrarFuentesMigracion({json})"));
+                    }
+                    s if s.starts_with("migracion:importar:") => {
+                        let id=s.strip_prefix("migracion:importar:").unwrap_or_default();
+                        let result=fuentes_migracion.iter().find(|source|source.id==id).ok_or_else(||"Vuelve a detectar los navegadores e inténtalo otra vez.".to_string()).and_then(|source|{
+                            let mut added_bookmarks=0;let mut added_history=0;
+                            if source.bookmarks { for (url,title) in data_transfer::import_bookmarks(&source.bookmarks_path())? {if !marcadores.iter().any(|(current,_)|current==&url){marcadores.push((url,title));added_bookmarks+=1}} }
+                            if source.history { for (url,title) in migration::read_history(&source.history_path())? {if !historial.iter().any(|(current,_)|current==&url){historial.insert(0,(url,title));added_history+=1}} }
+                            let startup=migration::startup_pages(&source.preferences_path());
+                            for url in &startup { if !pestanas.iter().any(|tab|&tab.url==url) && !abrir_multiples.contains(url) { abrir_multiples.push(url.clone()); } }
+                            historial.truncate(500);guardar("marcadores.txt",&marcadores);guardar("historial.txt",&historial);
+                            if let Some(engine)=migration::search_engine(&source.preferences_path()){guardar_valor_configuracion("motor",engine).map_err(|error|format!("Se importaron datos, pero no se guardó el buscador: {error}"))?;}
+                            let mut note=String::new();if source.extensions>0{note=format!(" Se detectaron {} extensiones; hay que revisarlas e instalarlas una por una.",source.extensions)}
+                            Ok(format!("Importación de {}: {added_bookmarks} marcadores, {added_history} páginas del historial y {} páginas de inicio abiertas en pestañas.{note} Contraseñas, cookies y ajustes exclusivos del navegador fuente no se copiaron.",source.browser,abrir_multiples.len()))
+                        });
+                        let status=result.unwrap_or_else(|error|format!("Error: {error}"));let _=lateral.evaluate_script(&format!("estadoMigracion({},true)",cadena_js(&status)));
+                    }
+                    s if s.starts_with("migracion:extensiones:") => {
+                        let id=s.strip_prefix("migracion:extensiones:").unwrap_or_default();
+                        cola_extensiones_migracion.clear();
+                        if let Some(source)=fuentes_migracion.iter().find(|source|source.id==id) {
+                            cola_extensiones_migracion.extend(source.extension_folders());
+                            if soporte_extensiones { inspeccionar_siguiente_extension(&mut cola_extensiones_migracion,&proxy,&lateral); }
+                            else { let _=lateral.evaluate_script("extensionStatus('Este runtime no permite instalar extensiones. Actualiza WebView2 Runtime.',true)"); }
+                        }
+                    }
+                    "datos:exportar-marcadores" | "datos:exportar-copia" | "datos:importar" => {
+                        match m.as_str() {
+                            "datos:exportar-marcadores" => if let Some(path) = rfd::FileDialog::new().set_file_name("marcadores.html").add_filter("HTML de marcadores", &["html"]).save_file() {
+                                let status = data_transfer::export_bookmarks(&path, &marcadores).map_or_else(|e| format!("Error: {e}"), |_| "Marcadores exportados.".into());
+                                let _=lateral.evaluate_script(&format!("$('data-status').textContent={}",cadena_js(&status)));
+                            },
+                            "datos:exportar-copia" => if let Some(path) = rfd::FileDialog::new().set_file_name("navegador-backup.json").add_filter("Copia JSON", &["json"]).save_file() {
+                                let settings=["motor","motores_personalizados","inicio","bloqueador","tema","fondo","acento","autofill","password_save"].into_iter().filter_map(|key|cargar_valor_configuracion(key).ok().flatten().map(|v|(key.to_string(),v))).collect();
+                                let status=data_transfer::export_backup(&path,&marcadores,&historial,settings).map_or_else(|e|format!("Error: {e}"),|_|"Copia exportada.".into());
+                                let _=lateral.evaluate_script(&format!("$('data-status').textContent={}",cadena_js(&status)));
+                            },
+                            _ => if let Some(path)=rfd::FileDialog::new().add_filter("Marcadores o copia",&["html","json"]).pick_file(){
+                                let status=match data_transfer::import_backup(&path){
+                                    Ok(backup)=>{
+                                        let mut added=0;for(url,title)in backup.bookmarks{if !marcadores.iter().any(|(u,_)|u==&url){marcadores.push((url,title));added+=1}}
+                                        for(url,title)in backup.history{if !historial.iter().any(|(u,_)|u==&url){historial.push((url,title));}}
+                                        guardar("marcadores.txt",&marcadores);guardar("historial.txt",&historial);
+                                        for (key,value) in &backup.settings { let _=guardar_valor_configuracion(key,value); }
+                                        format!("Copia importada: {added} marcadores nuevos. Cierra y abre el navegador para aplicar los ajustes.")
+                                    },
+                                    Err(_)=>match data_transfer::import_bookmarks(&path){Ok(items)=>{let mut added=0;for(url,title)in items{if !marcadores.iter().any(|(u,_)|u==&url){marcadores.push((url,title));added+=1}}guardar("marcadores.txt",&marcadores);format!("Se importaron {added} marcadores nuevos.")},Err(e)=>format!("Error: {e}")}
+                                };
+                                let _=lateral.evaluate_script(&format!("$('data-status').textContent={}",cadena_js(&status)));
+                            }
+                        }
+                    }
+                    "mod:theme:import" => {
+                        if let Some(folder)=rfd::FileDialog::new().pick_folder() {
+                            let result=theme_packs::load(&folder).and_then(|pack|{
+                                let next_theme=pack.theme.as_deref().and_then(Tema::desde_id).unwrap_or(tema);
+                                let next_accent=pack.accent.clone().unwrap_or_else(||acento.clone());
+                                let imported=if let Some(relative)=pack.wallpaper.as_deref(){
+                                    let path=pack.folder.join(relative);
+                                    let kind=match path.extension().and_then(|ext|ext.to_str()).unwrap_or_default().to_ascii_lowercase().as_str(){"mp4"|"webm"=>TipoMediaFondo::Video,"png"|"jpg"|"jpeg"|"webp"|"gif"|"bmp"=>TipoMediaFondo::Imagen,_=>return Err("El fondo debe ser PNG, JPG, WebP, GIF, BMP, MP4 o WebM.".into())};
+                                    Some(wallpaper::importar_fondo_local(&path,&carpeta().join("Fondos"),kind,&token_fondo)?)
+                                } else { None };
+                                let mut settings=vec![("tema",next_theme.id()),("acento",next_accent.as_str())];
+                                if let Some(custom)=&imported {settings.push(("fondo_personalizado",custom.configuracion()));}
+                                guardar_valores_configuracion(&settings).map_err(|error|format!("No se pudo guardar el paquete visual: {error}"))?;
+                                tema=next_theme;acento=next_accent;
+                                if let Some(custom)=imported {fondo_personalizado=Some(custom);}
+                                actualizar_apariencia_vistas(&barra,&lateral,&pestanas,tema,fondo,fondo_personalizado.as_ref());
+                                let message=format!("Paquete visual «{}» aplicado.",pack.name);
+                                Ok(message)
+                            });
+                            let (ok,message)=match result{Ok(message)=>(true,message),Err(error)=>(false,format!("No se pudo aplicar el paquete visual: {error}"))};
+                            let _=lateral.evaluate_script(&format!("informarApariencia({},{},{},{},{},{})",ok,cadena_js(&message),cadena_js(tema.id()),cadena_js(fondo.id()),cadena_js(fondo_personalizado.as_ref().map_or("ninguno",FondoPersonalizado::tipo)),cadena_js(&acento)));
+                        }
+                    }
+                    "cred:list" => {
+                        let path=carpeta().join("credenciales.dpapi");
+                        let result=vault::summaries(&path,&t.url).and_then(|items|serde_json::to_string(&items).map_err(|e|e.to_string()));
+                        match result { Ok(json)=>{let _=lateral.evaluate_script(&format!("pintarCredenciales({json})"));}, Err(error)=>{let _=lateral.evaluate_script(&format!("estadoCredencial({},true)",cadena_js(&error)));} }
+                    }
+                    s if s.starts_with("cred:open:") => {
+                        let browser=s.trim_start_matches("cred:open:");
+                        let key=format!("ruta_{browser}");
+                        let saved=cargar_valor_configuracion(&key).ok().flatten();
+                        let result=migration::open_password_export(browser,saved.as_deref());
+                        match result { Ok(())=>{let _=lateral.evaluate_script("estadoCredencial('Se abrió el gestor. Exporta el CSV y guárdalo en Descargas.',false)");}, Err(_)=>{let _=lateral.evaluate_script("estadoCredencial('No encontré esta instalación. Pulsa «Buscar aplicación…» una vez para localizarla.',true)");} }
+                    }
+                    s if s.starts_with("cred:locate:") => {
+                        let browser=s.trim_start_matches("cred:locate:");
+                        if let Some(path)=rfd::FileDialog::new().add_filter("Aplicación del navegador",&["exe"]).pick_file(){
+                            let path_text=path.to_string_lossy().to_string();
+                            let key=format!("ruta_{browser}");
+                            let result=migration::open_password_export(browser,Some(&path_text)).and_then(|_|guardar_valor_configuracion(&key,&path_text).map_err(|e|e.to_string()));
+                            let message:String=result.map_or_else(|_|String::from("No pude abrir esa aplicación. Elige el ejecutable de Opera GX u otro navegador de origen."),|_|String::from("Listo. Exporta el CSV y guárdalo en Descargas. Ya recordaré esta aplicación."));
+                            let _=lateral.evaluate_script(&format!("estadoCredencial({},{} )",cadena_js(&message),if message.starts_with("No pude") {"true"}else{"false"}));
+                        }
+                    }
+                    "cred:import" => {
+                        let downloads=std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_default().join("Downloads");
+                        let mut dialog=rfd::FileDialog::new().add_filter("CSV de contraseñas",&["csv"]);
+                        if downloads.is_dir(){dialog=dialog.set_directory(downloads);}
+                        if let Some(csv_path)=dialog.pick_file(){
+                            let result=vault::import_csv(&carpeta().join("credenciales.dpapi"),&csv_path);
+                            let message=result.map_or_else(|e|e,|n|format!("Se importaron {n} credenciales nuevas. El archivo CSV original sigue sin cifrar; bórralo de Descargas."));
+                            let _=lateral.evaluate_script(&format!("estadoCredencial({},false)",cadena_js(&message)));
+                            if let Ok(items)=vault::summaries(&carpeta().join("credenciales.dpapi"),&t.url){let json=serde_json::to_string(&items).unwrap_or_else(|_|"[]".into());let _=lateral.evaluate_script(&format!("pintarCredenciales({json})"));}
+                        }
+                    }
+                    s if s.starts_with("cred:remove:") => {
+                        let id=s.trim_start_matches("cred:remove:");
+                        let result=vault::remove(&carpeta().join("credenciales.dpapi"),id);
+                        let message=result.map_or_else(|e|e,|_|"Credencial eliminada.".into());
+                        let _=lateral.evaluate_script(&format!("estadoCredencial({},false)",cadena_js(&message)));
+                        if let Ok(items)=vault::summaries(&carpeta().join("credenciales.dpapi"),&t.url){let json=serde_json::to_string(&items).unwrap_or_else(|_|"[]".into());let _=lateral.evaluate_script(&format!("pintarCredenciales({json})"));}
+                    }
+                    s if s.starts_with("cred:fill:") => {
+                        let id=s.trim_start_matches("cred:fill:");
+                        match vault::get(&carpeta().join("credenciales.dpapi"),id,&t.url){
+                            Ok(Some((username,password)))=>{
+                                let payload=serde_json::to_string(&(username,password)).unwrap_or_else(|_|"[\"\",\"\"]".into());
+                                if let Some(view)=&t.vista { let script=format!("(()=>{{const [u,p]={payload};const pass=document.querySelector('input[type=password]');if(!pass)return 'missing';const fields=[...document.querySelectorAll('input:not([type=password]):not([type=hidden])')];const user=fields.find(x=>/user|email|login/i.test(x.autocomplete+' '+x.name+' '+x.id))||fields.at(-1);const set=(el,v)=>{{if(!el)return;const d=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value');d.set.call(el,v);el.dispatchEvent(new Event('input',{{bubbles:true}}));el.dispatchEvent(new Event('change',{{bubbles:true}}));}};set(user,u);set(pass,p);return 'ok';}})()");let _=view.evaluate_script(&script);let _=lateral.evaluate_script("estadoCredencial('Formulario completado en el sitio actual; revisa antes de enviar.',false)"); }
+                            },
+                            Ok(None)=>{let _=lateral.evaluate_script("estadoCredencial('No hay una credencial para el dominio exacto de esta pestaña.',true)");},
+                            Err(error)=>{let _=lateral.evaluate_script(&format!("estadoCredencial({},true)",cadena_js(&error)));}
+                        }
+                    }
+                    s if s.starts_with("gist:") => {
+                        let mut parts=s.splitn(3,':');let _=parts.next();let action=parts.next().unwrap_or_default();
+                        let args:Vec<String>=parts.next().and_then(|j|serde_json::from_str(j).ok()).unwrap_or_default();
+                        let saved=gist_sync::load_credentials(&carpeta().join("github-sync.dpapi")).ok().flatten().unwrap_or_default();
+                        let token=args.first().filter(|v|!v.is_empty()).cloned().unwrap_or(saved.1);let mut id=args.get(1).filter(|v|!v.is_empty()).cloned().unwrap_or(saved.0);
+                        let result:Result<String,String>=if token.is_empty(){Err("Pega un token de GitHub con permiso de escritura en Gists.".into())}else{let settings=["motor","motores_personalizados","inicio","bloqueador","tema","fondo","acento","autofill","password_save"].into_iter().filter_map(|key|cargar_valor_configuracion(key).ok().flatten().map(|v|(key.to_string(),v))).collect();let current=gist_sync::SyncData{bookmarks:marcadores.clone(),history:historial.clone(),settings};match action{
+                            "crear"=>gist_sync::create(&token,&current).and_then(|new_id|{id=new_id.clone();gist_sync::save_credentials(&carpeta().join("github-sync.dpapi"),&token,&id)?;Ok(format!("Gist privado creado: {new_id}"))}),
+                            "subir" if id.is_empty()=>Err("Crea primero un Gist privado.".into()),
+                            "subir"=>gist_sync::upload(&token,&id,&current).and_then(|_|gist_sync::save_credentials(&carpeta().join("github-sync.dpapi"),&token,&id)).map(|_|"Datos subidos al Gist privado.".into()),
+                            "bajar" if id.is_empty()=>Err("Crea primero un Gist privado.".into()),
+                            "bajar"=>gist_sync::download(&token,&id).and_then(|remote|{let mut added=0;for(url,title)in remote.bookmarks.into_iter().take(10000){if(url.starts_with("https://")||url.starts_with("http://"))&&!marcadores.iter().any(|(u,_)|u==&url){marcadores.push((url,title));added+=1}}for(url,title)in remote.history.into_iter().take(500){if(url.starts_with("https://")||url.starts_with("http://"))&&!historial.iter().any(|(u,_)|u==&url){historial.push((url,title));}}guardar("marcadores.txt",&marcadores);guardar("historial.txt",&historial);for(key,value)in remote.settings{if matches!(key.as_str(),"motor"|"motores_personalizados"|"inicio"|"bloqueador"|"tema"|"fondo"|"acento"|"autofill"|"password_save"){let _=guardar_valor_configuracion(&key,&value);}}gist_sync::save_credentials(&carpeta().join("github-sync.dpapi"),&token,&id)?;Ok(format!("Descarga mezclada: {added} marcadores nuevos. Reinicia para aplicar ajustes."))}),
+                            _=>Err("Acción de sincronización desconocida.".into())}};
+                        let status=result.unwrap_or_else(|e|format!("Error: {e}"));let _=lateral.evaluate_script(&format!("$('data-status').textContent={};configurarGist({})",cadena_js(&status),cadena_js(&id)));
                     }
                     "menu:toggle" => {
                         panel_abierto = !panel_abierto;
@@ -2126,6 +2718,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     "ext:cancel" => {
                         extension_pendiente = None;
+                        if !cola_extensiones_migracion.is_empty() {
+                            inspeccionar_siguiente_extension(&mut cola_extensiones_migracion, &proxy, &lateral);
+                        }
                     }
                     "ext:list" => {
                         if !soporte_extensiones {
@@ -2257,12 +2852,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 fondo_personalizado.as_ref(),
                             );
                                 let _ = lateral.evaluate_script(&format!(
-                                "informarApariencia({guardado},{},{},{},{})",
+                                "informarApariencia({guardado},{},{},{},{},{})",
                                 cadena_js(&resultado),
                                 cadena_js(tema.id()),
                                 cadena_js(fondo.id()),
-                                cadena_js(fondo_personalizado.as_ref().map_or("ninguno", FondoPersonalizado::tipo))
+                                cadena_js(fondo_personalizado.as_ref().map_or("ninguno", FondoPersonalizado::tipo)),
+                                cadena_js(&acento)
                             ));
+                        } else if let Some(nuevo) = otro.strip_prefix("acento:").filter(|id| acento_valido(id)) {
+                            let resultado=guardar_valor_configuracion("acento",nuevo).map_err(|error|format!("No se pudo guardar el color: {error}"));
+                            if resultado.is_ok(){acento=nuevo.to_string();actualizar_apariencia_vistas(&barra,&lateral,&pestanas,tema,fondo,fondo_personalizado.as_ref());}
+                            let mensaje=resultado.map(|_|"Color del navegador guardado.".to_string()).unwrap_or_else(|error|error);
+                            let _=lateral.evaluate_script(&format!("informarApariencia({}, {},{},{},{},{})",mensaje.starts_with("Color"),cadena_js(&mensaje),cadena_js(tema.id()),cadena_js(fondo.id()),cadena_js(fondo_personalizado.as_ref().map_or("ninguno",FondoPersonalizado::tipo)),cadena_js(&acento)));
                         } else if let Some(nuevo) =
                             otro.strip_prefix("fondo:").and_then(FondoInicio::desde_id)
                         {
@@ -2293,11 +2894,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 fondo_personalizado.as_ref(),
                             );
                                 let _ = lateral.evaluate_script(&format!(
-                                "informarApariencia({guardado},{},{},{},{})",
+                                "informarApariencia({guardado},{},{},{},{},{})",
                                 cadena_js(&resultado),
                                 cadena_js(tema.id()),
                                 cadena_js(fondo.id()),
-                                cadena_js(fondo_personalizado.as_ref().map_or("ninguno", FondoPersonalizado::tipo))
+                                cadena_js(fondo_personalizado.as_ref().map_or("ninguno", FondoPersonalizado::tipo)),
+                                cadena_js(&acento)
                             ));
                         } else if let Some(id) =
                             otro.strip_prefix("cerrar:").and_then(|x| x.parse().ok())
@@ -2326,7 +2928,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             }
                         } else if let Some(u) = otro
                             .strip_prefix("ir:")
-                            .and_then(|texto| completar(texto, buscador))
+                            .and_then(|texto| completar(texto, buscador.clone()))
                         {
                             if let Some(v) = &t.vista {
                                 let _ = v.load_url(&u);
@@ -2433,6 +3035,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             activa = pestanas.len() - 1;
             guardar_sesion = true;
         }
+        let selected_migrated_tab = !abrir_multiples.is_empty();
+        for url in abrir_multiples.drain(..) {
+            pestanas.push(Pestana { id:siguiente,vista:None,url,titulo:"Nueva pestaña".into(),favicon:None,cargando:false,visible:false,fallo:false });
+            siguiente+=1;
+            guardar_sesion=true;
+        }
+        if selected_migrated_tab && !pestanas.is_empty() { activa=pestanas.len()-1; }
         if pestanas.is_empty() {
             *control_flow = ControlFlow::Exit;
             return;
@@ -2443,7 +3052,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &window,
             &proxy,
             &motor,
-            buscador,
+            buscador.clone(),
             tema,
             fondo,
             fondo_personalizado.as_ref(),
@@ -2561,6 +3170,26 @@ mod tests {
         Some(channels)
     }
 
+    fn color_css(value: &str, underlay: [u8; 3]) -> Option<[u8; 3]> {
+        if let Some(color) = color_hex(value) { return Some(color); }
+        if let Some(hex) = value.strip_prefix('#').filter(|hex| hex.len() == 8) {
+            let alpha = f64::from(u8::from_str_radix(&hex[6..8], 16).ok()?) / 255.0;
+            return Some([
+                (f64::from(u8::from_str_radix(&hex[0..2], 16).ok()?) * alpha + f64::from(underlay[0]) * (1.0-alpha)) as u8,
+                (f64::from(u8::from_str_radix(&hex[2..4], 16).ok()?) * alpha + f64::from(underlay[1]) * (1.0-alpha)) as u8,
+                (f64::from(u8::from_str_radix(&hex[4..6], 16).ok()?) * alpha + f64::from(underlay[2]) * (1.0-alpha)) as u8,
+            ]);
+        }
+        let channels: Vec<_> = value.strip_prefix("rgba(")?.strip_suffix(')')?.split(',').map(str::trim).collect();
+        if channels.len() != 4 { return None; }
+        let alpha: f64 = channels[3].parse().ok()?;
+        Some([
+            (channels[0].parse::<f64>().ok()? * alpha + f64::from(underlay[0]) * (1.0-alpha)) as u8,
+            (channels[1].parse::<f64>().ok()? * alpha + f64::from(underlay[1]) * (1.0-alpha)) as u8,
+            (channels[2].parse::<f64>().ok()? * alpha + f64::from(underlay[2]) * (1.0-alpha)) as u8,
+        ])
+    }
+
     fn luminance(rgb: [u8; 3]) -> f64 {
         let linear = |channel: u8| {
             let value = f64::from(channel) / 255.0;
@@ -2600,19 +3229,20 @@ mod tests {
                 "{nombre}: falta color-scheme"
             );
             let selector = "body[data-theme=\"claro\"]";
+            let canvas = color_css(css_variable(css, selector, "--canvas").unwrap(), [255; 3]).unwrap();
             let foregrounds = ["--text", "--muted", "--subtle"];
             let backgrounds = ["--canvas", "--surface", "--surface-alt", "--control-bg"];
             for foreground in foregrounds {
                 let Some(value) = css_variable(css, selector, foreground) else {
                     continue;
                 };
-                let foreground = color_hex(value)
+                let foreground = color_css(value, canvas)
                     .unwrap_or_else(|| panic!("{nombre}: {value} no es un color hexadecimal"));
                 for background in backgrounds {
                     let Some(value) = css_variable(css, selector, background) else {
                         continue;
                     };
-                    let background = color_hex(value)
+                    let background = color_css(value, canvas)
                         .unwrap_or_else(|| panic!("{nombre}: {value} no es un color hexadecimal"));
                     assert!(
                         contrast(foreground, background) >= 4.5,
@@ -2621,12 +3251,12 @@ mod tests {
                 }
             }
 
-            let background = color_hex(css_variable(css, selector, "--control-bg").unwrap())
+            let background = color_css(css_variable(css, selector, "--control-bg").unwrap(), canvas)
                 .expect("el fondo de control debe ser un hexadecimal");
             for variable in ["--border", "--accent", "--focus"] {
                 let value = css_variable(css, selector, variable)
                     .unwrap_or_else(|| panic!("{nombre}: falta {variable}"));
-                let color = color_hex(value)
+                let color = color_css(value, background)
                     .unwrap_or_else(|| panic!("{nombre}: {value} no es un color hexadecimal"));
                 assert!(
                     contrast(color, background) >= 3.0,
@@ -2657,21 +3287,21 @@ mod tests {
 
     #[test]
     fn tema_guardado_se_inyecta_antes_de_cargar_toolbar_y_menu() {
-        assert!(render_barra(Tema::Claro).contains("<body data-theme=\"claro\">"));
+        assert!(render_barra(Tema::Claro).contains("data-theme=\"claro\""));
         assert!(
             render_lateral(Tema::Claro, FondoInicio::Aurora)
-                .contains("<body data-theme=\"claro\">")
+                .contains("data-theme=\"claro\"")
         );
-        assert!(render_barra(Tema::Oscuro).contains("<body data-theme=\"oscuro\">"));
+        assert!(render_barra(Tema::Oscuro).contains("data-theme=\"oscuro\""));
         assert!(
             render_lateral(Tema::Oscuro, FondoInicio::Aurora)
-                .contains("<body data-theme=\"oscuro\">")
+                .contains("data-theme=\"oscuro\"")
         );
     }
 
     #[test]
     fn nueva_pestana_muestra_accesos_solicitados_y_busca_con_google() {
-        let html = pagina_inicio(Buscador::Google, Tema::Oscuro, FondoInicio::Aurora, None);
+        let html = pagina_inicio(Buscador::google(), Tema::Oscuro, FondoInicio::Aurora, None);
         for sitio in [
             "https://www.google.com/",
             "https://www.youtube.com/",
@@ -2703,9 +3333,8 @@ mod tests {
                 fondo.id()
             );
         }
-        assert!(
-            PAGINA_INICIO.contains("body[data-wallpaper-kind=\"video-local\"] #wallpaper-overlay")
-        );
+        assert!(!PAGINA_INICIO.contains("wallpaper-overlay"));
+        assert!(!PAGINA_INICIO.contains("wallpaper-tint"));
         assert!(PAGINA_INICIO.contains("se conserva el tema elegido"));
     }
 
@@ -2716,20 +3345,16 @@ mod tests {
         )
         .unwrap();
         let html = pagina_inicio(
-            Buscador::Google,
+            Buscador::google(),
             Tema::Claro,
             FondoInicio::Lavanda,
             Some(&custom),
         );
         assert!(html.contains(
-            "actualizarApariencia(document.body.dataset.theme,document.body.dataset.fondo,\"imagen-wallhaven\",\"https://w.wallhaven.cc/full/ab/wallhaven-ab12cd.webp\")"
+            "actualizarApariencia(document.body.dataset.theme,document.body.dataset.fondo,\"imagen-wallhaven\",\"https://w.wallhaven.cc/full/ab/wallhaven-ab12cd.webp\",document.body.dataset.accent)"
         ));
-        assert!(html.contains("background:rgba(255,255,255,.84)"));
         assert!(PAGINA_INICIO.contains("#wallpaper-image{z-index:0"));
-        assert!(
-            PAGINA_INICIO
-                .contains("imagenFondo.style.backgroundImage='var(--wallpaper-tint),url('")
-        );
+        assert!(PAGINA_INICIO.contains("imagenFondo.style.backgroundImage='url('"));
         assert!(!PAGINA_INICIO.contains("document.body.style.backgroundImage="));
     }
 
@@ -2754,15 +3379,15 @@ mod tests {
     #[test]
     fn busqueda_usa_motor_configurado_y_conserva_direcciones() {
         assert_eq!(
-            completar("hola mundo", Buscador::Google).as_deref(),
+            completar("hola mundo", Buscador::google()).as_deref(),
             Some("https://www.google.com/search?q=hola%20mundo")
         );
         assert_eq!(
-            completar("hola mundo", Buscador::DuckDuckGo).as_deref(),
+            completar("hola mundo", Buscador::duckduckgo()).as_deref(),
             Some("https://duckduckgo.com/?q=hola%20mundo")
         );
         assert_eq!(
-            completar("ejemplo.com", Buscador::DuckDuckGo).as_deref(),
+            completar("ejemplo.com", Buscador::duckduckgo()).as_deref(),
             Some("https://ejemplo.com")
         );
     }
@@ -2800,20 +3425,20 @@ mod tests {
     #[test]
     fn configuracion_local_selecciona_el_motor_guardado() {
         assert!(
-            pagina_configuracion(Buscador::Google, Tema::Oscuro)
-                .contains("selector.value='google'")
+            pagina_configuracion(Buscador::google(), Tema::Oscuro)
+                .contains("$('search-engine').value='google'")
         );
         assert!(
-            pagina_configuracion(Buscador::DuckDuckGo, Tema::Claro)
-                .contains("selector.value='duckduckgo'")
+            pagina_configuracion(Buscador::duckduckgo(), Tema::Claro)
+                .contains("$('search-engine').value='duckduckgo'")
         );
         assert!(CONFIGURACION_HTML.contains("value=\"duckduckgo\">DuckDuckGo"));
     }
 
     #[test]
     fn temas_y_fondos_se_aplican_a_pestana_nueva_y_configuracion() {
-        let inicio = pagina_inicio(Buscador::Google, Tema::Claro, FondoInicio::Bosque, None);
-        assert!(inicio.contains("<body data-theme=\"claro\" data-fondo=\"bosque\">"));
+        let inicio = pagina_inicio(Buscador::google(), Tema::Claro, FondoInicio::Bosque, None);
+        assert!(inicio.contains("data-theme=\"claro\" data-fondo=\"bosque\""));
         assert!(!inicio.contains("__THEME__"));
         assert!(!inicio.contains("__BACKGROUND__"));
         assert!(inicio.contains("data-fondo=\"oceano\""));
@@ -2821,8 +3446,8 @@ mod tests {
         assert!(inicio.contains("wallpaper-video"));
         assert!(inicio.contains("actualizarApariencia(document.body.dataset.theme"));
         assert!(
-            pagina_configuracion(Buscador::Google, Tema::Claro)
-                .contains("<body data-theme=\"claro\">")
+            pagina_configuracion(Buscador::google(), Tema::Claro)
+                .contains("data-theme=\"claro\"")
         );
     }
 

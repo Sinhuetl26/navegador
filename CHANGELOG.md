@@ -1,5 +1,14 @@
 # Notas de versión
 
+## 0.1.4
+
+- Migración local desde perfiles de Chrome, Edge, Opera y Opera GX para marcadores, historial, motor compatible, páginas de inicio y extensiones revisadas.
+- Importación y exportación de marcadores y copias del perfil; importación guiada de contraseñas CSV cifradas con DPAPI y relleno manual limitado al origen exacto.
+- Perfiles locales separados, preferencias de inicio y bloqueo configurables, motores de búsqueda personalizados validados por perfil.
+- Pantalla de configuración organizada por categorías con búsqueda, temas y paquetes visuales locales.
+- Mejoras de compatibilidad de extensiones WebView2, con avisos sobre permisos y funciones de interfaz que el runtime no expone.
+- Sincronización manual opcional de marcadores, historial y ajustes mediante Gist secreto de GitHub.
+
 ## 0.1.3
 
 - Personalización de nueva pestaña con diez fondos, imágenes y vídeos locales y wallpapers compatibles con validación segura.
