@@ -956,12 +956,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Event::UserEvent(Evento::Tienda(m)) => {
                 refrescar = true;
                 match m.as_str() {
-                    "tienda-lista" => {}
+                    "tienda-lista" => {
+                        let t = &pestanas[activa];
+                        if t.url == "about:tienda" {
+                            if let Some(v) = &t.vista {
+                                let instalados = extensiones_instaladas();
+                                let _ = pintar_tienda(v, &instalados, &tienda_filtro, &tienda_busqueda, &estado_tienda);
+                            }
+                        }
+                    }
                     s if s.starts_with("tienda:filtro:") => {
                         tienda_filtro = s.strip_prefix("tienda:filtro:").unwrap().to_string();
+                        let t = &pestanas[activa];
+                        if t.url == "about:tienda" {
+                            if let Some(v) = &t.vista {
+                                let instalados = extensiones_instaladas();
+                                let _ = pintar_tienda(v, &instalados, &tienda_filtro, &tienda_busqueda, &estado_tienda);
+                            }
+                        }
                     }
                     s if s.starts_with("tienda:busqueda:") => {
                         tienda_busqueda = s.strip_prefix("tienda:busqueda:").unwrap().to_string();
+                        let t = &pestanas[activa];
+                        if t.url == "about:tienda" {
+                            if let Some(v) = &t.vista {
+                                let instalados = extensiones_instaladas();
+                                let _ = pintar_tienda(v, &instalados, &tienda_filtro, &tienda_busqueda, &estado_tienda);
+                            }
+                        }
                     }
                     s if s.starts_with("tienda:instalar:") => {
                         let id = s.strip_prefix("tienda:instalar:").unwrap();
@@ -1063,12 +1085,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "pintar([{}],{},{},{},{})",
                 lista.join(","), t.id, cadena_js(&t.url), marcadores.iter().any(|x| x.0 == t.url), t.cargando
             ));
-            if t.url == "about:tienda" {
-                if let Some(v) = &t.vista {
-                    let instalados = extensiones_instaladas();
-                    let _ = pintar_tienda(v, &instalados, &tienda_filtro, &tienda_busqueda, &estado_tienda);
-                }
-            }
         }
         if sugerencias {
             let todo: Vec<_> = marcadores.iter().chain(historial.iter().take(100)).cloned().collect();
