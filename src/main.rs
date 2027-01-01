@@ -313,6 +313,7 @@ input#q:focus { border-color:#7aa2f7 }
 .filtro { padding:4px 12px; height:28px; border:1px solid #3a3e48; border-radius:14px; background:#23262e; color:#e8eaed; cursor:pointer; font-size:12px }
 .filtro.activa { background:#3a3e48; border-color:#7aa2f7 }
 .filtro:hover { border-color:#7aa2f7 }
+[hidden] { display: none !important; }
 .lista { display:flex; flex-direction:column; gap:10px }
 .card { display:flex; gap:12px; padding:12px; border:1px solid #3a3e48; border-radius:12px; background:#23262e; align-items:center }
 .card .info { flex:1; min-width:0 }
@@ -423,7 +424,7 @@ function verDetalle(id){
 }
 function cerrarDetalle(){$('fondo').classList.remove('abierto')}
 addEventListener('keydown',e=>{if(e.key==='Escape')cerrarDetalle()});
-send('tienda:estado');
+send('tienda-lista');
 </script>"##;
 
 // Pinta la tienda en la pestaña about:tienda.
@@ -436,6 +437,7 @@ fn pintar_tienda(vista: &WebView, instalados: &[String], filtro: &str, busqueda:
             cadena_js(e.id), cadena_js(e.nombre), cadena_js(e.descripcion), cadena_js(e.version),
             cadena_js(e.github), cadena_js(url), cadena_js(e.permisos), cadena_js(e.capturas), instalada)
     }).collect();
+    eprintln!("Tienda: {} extensiones enviadas", exts.len());
     let instalada_json: String = instalados.iter().map(|s| cadena_js(s)).collect::<Vec<_>>().join(",");
     let progreso = st.progreso;
     let instalando = st.instalando.as_ref().map(|id| cadena_js(id)).unwrap_or_else(|| "null".into());
@@ -857,7 +859,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Event::UserEvent(Evento::Carga(id, cargando, u)) => {
                 if let Some(t) = pestanas.iter_mut().find(|t| t.id == id) {
                     t.cargando = cargando;
-                    if t.url != u {
+                    if t.url != u && u != "about:blank" {
                         t.url = u.clone();
                         guardar_sesion = true;
                     }
@@ -954,7 +956,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Event::UserEvent(Evento::Tienda(m)) => {
                 refrescar = true;
                 match m.as_str() {
-                    "tienda:estado" => {}
+                    "tienda-lista" => {}
                     s if s.starts_with("tienda:filtro:") => {
                         tienda_filtro = s.strip_prefix("tienda:filtro:").unwrap().to_string();
                     }
