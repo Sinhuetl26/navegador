@@ -482,6 +482,7 @@ struct Pestana {
     cargando: bool,
     visible: bool,
     fallo: bool,
+    tienda_pintada: bool,
 }
 
 // Pide a WebView2 que reduzca memoria y suspenda la vista (debe estar oculta).
@@ -666,6 +667,10 @@ fn asegurar_vista(
     proxy: &EventLoopProxy<Evento>,
     motor: &Rc<Engine>,
     entorno: &ICoreWebView2Environment,
+    ruta_tienda_html: &Path,
+    tienda_filtro: &str,
+    tienda_busqueda: &str,
+    estado_tienda: &Mutex<EstadoTienda>,
 ) {
     if pestanas[i].vista.is_some() || pestanas[i].fallo {
         return;
@@ -680,8 +685,9 @@ fn asegurar_vista(
             .with_bounds(areas(window).1)
             .with_hotkeys_zoom(true)
             .with_initialization_script(ATAJOS)
-            .with_html(TIENDA_HTML)
+            .with_url(ruta_tienda_html.to_string_lossy().into_owned())
             .with_ipc_handler(move |m| {
+                eprintln!("TIENDA: IPC mensaje recibido: {}", m.body());
                 let _ = p1.send_event(Evento::Tienda(m.body().clone()));
             })
             .with_on_page_load_handler(move |fase, u| {
@@ -704,6 +710,11 @@ fn asegurar_vista(
         t.vista = Some(vista);
         t.visible = true;
         t.cargando = false;
+        t.tienda_pintada = false;
+        // Pintar la tienda inmediatamente; si el documento aún no está listo,
+        // tienda-lista (enviado por el JS al cargar) volverá a pintar.
+        let instalados = extensiones_instaladas();
+        let _ = pintar_tienda(t.vista.as_ref().unwrap(), &instalados, tienda_filtro, tienda_busqueda, estado_tienda);
         return;
     }
     match crear_vista(window, proxy, motor, entorno, id, &url) {
@@ -724,6 +735,15 @@ fn carpeta() -> PathBuf {
     let dir = PathBuf::from(std::env::var("APPDATA").unwrap_or_else(|_| ".".into())).join("Navegador");
     let _ = fs::create_dir_all(&dir);
     dir
+}
+
+// Escribe el HTML de la tienda en un archivo temporal para que window.ipc funcione correctamente.
+fn escribir_tienda_html() -> PathBuf {
+    let ruta = carpeta().join("tienda.html");
+    if let Err(e) = fs::write(&ruta, TIENDA_HTML) {
+        eprintln!("No se pudo escribir tienda.html: {e}");
+    }
+    ruta
 }
 
 // Cada línea del archivo: url, tabulador, título.
@@ -809,6 +829,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let entorno = barra.environment();
     let motor = Rc::new(cargar_filtros());
+    // Escribe el HTML de la tienda a un archivo para que window.ipc funcione correctamente.
+    let ruta_tienda_html = escribir_tienda_html();
     let mut historial = leer("historial.txt");
     let mut marcadores = leer("marcadores.txt");
     let mut sesion = leer("sesion.txt");
@@ -827,6 +849,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             cargando: false,
             visible: false,
             fallo: false,
+            tienda_pintada: false,
         })
         .collect();
     let mut siguiente = pestanas.len();
@@ -837,7 +860,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let estado_tienda = Mutex::new(EstadoTienda::default());
     let mut tienda_filtro = "todas".to_string();
     let mut tienda_busqueda = String::new();
-    asegurar_vista(&mut pestanas, activa, &window, &proxy, &motor, &entorno);
+    asegurar_vista(&mut pestanas, activa, &window, &proxy, &motor, &entorno, &ruta_tienda_html, &tienda_filtro, &tienda_busqueda, &estado_tienda);
     for (i, t) in pestanas.iter_mut().enumerate() {
         if let Some(v) = &t.vista {
             visibilidad(v, i == activa && !minimizada, &mut t.visible);
@@ -957,33 +980,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 refrescar = true;
                 match m.as_str() {
                     "tienda-lista" => {
-                        let t = &pestanas[activa];
-                        if t.url == "about:tienda" {
-                            if let Some(v) = &t.vista {
+                        eprintln!("TIENDA: recibido tienda-lista, activa={}", activa);
+                        let t = &mut pestanas[activa];
+                        eprintln!("TIENDA: url={}, tienda_pintada={}, vista={}", t.url, t.tienda_pintada, t.vista.is_some());
+                        if !t.tienda_pintada {
+                            if let Some(v) = t.vista.as_ref() {
                                 let instalados = extensiones_instaladas();
+                                eprintln!("TIENDA: instalados={:?}", instalados);
                                 let _ = pintar_tienda(v, &instalados, &tienda_filtro, &tienda_busqueda, &estado_tienda);
                             }
+                            t.tienda_pintada = true;
                         }
                     }
                     s if s.starts_with("tienda:filtro:") => {
                         tienda_filtro = s.strip_prefix("tienda:filtro:").unwrap().to_string();
-                        let t = &pestanas[activa];
-                        if t.url == "about:tienda" {
-                            if let Some(v) = &t.vista {
-                                let instalados = extensiones_instaladas();
-                                let _ = pintar_tienda(v, &instalados, &tienda_filtro, &tienda_busqueda, &estado_tienda);
-                            }
+                        let t = &mut pestanas[activa];
+                        t.tienda_pintada = false;
+                        if let Some(v) = t.vista.as_ref() {
+                            let instalados = extensiones_instaladas();
+                            let _ = pintar_tienda(v, &instalados, &tienda_filtro, &tienda_busqueda, &estado_tienda);
                         }
+                        t.tienda_pintada = true;
                     }
                     s if s.starts_with("tienda:busqueda:") => {
                         tienda_busqueda = s.strip_prefix("tienda:busqueda:").unwrap().to_string();
-                        let t = &pestanas[activa];
-                        if t.url == "about:tienda" {
-                            if let Some(v) = &t.vista {
-                                let instalados = extensiones_instaladas();
-                                let _ = pintar_tienda(v, &instalados, &tienda_filtro, &tienda_busqueda, &estado_tienda);
-                            }
+                        let t = &mut pestanas[activa];
+                        t.tienda_pintada = false;
+                        if let Some(v) = t.vista.as_ref() {
+                            let instalados = extensiones_instaladas();
+                            let _ = pintar_tienda(v, &instalados, &tienda_filtro, &tienda_busqueda, &estado_tienda);
                         }
+                        t.tienda_pintada = true;
                     }
                     s if s.starts_with("tienda:instalar:") => {
                         let id = s.strip_prefix("tienda:instalar:").unwrap();
@@ -1004,9 +1031,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     _ => {}
                 }
             }
-            Event::UserEvent(Evento::Instalada)
-            | Event::UserEvent(Evento::Quitada)
-            | Event::UserEvent(Evento::RefrescarTienda) => {
+            Event::UserEvent(Evento::Instalada) => {
+                refrescar = true;
+                let t = &mut pestanas[activa];
+                if t.tienda_pintada {
+                    t.tienda_pintada = false;
+                    if let Some(v) = t.vista.as_ref() {
+                        let instalados = extensiones_instaladas();
+                        let _ = pintar_tienda(v, &instalados, &tienda_filtro, &tienda_busqueda, &estado_tienda);
+                    }
+                    t.tienda_pintada = true;
+                }
+            }
+            Event::UserEvent(Evento::Quitada) => {
+                refrescar = true;
+                let t = &mut pestanas[activa];
+                if t.tienda_pintada {
+                    t.tienda_pintada = false;
+                    if let Some(v) = t.vista.as_ref() {
+                        let instalados = extensiones_instaladas();
+                        let _ = pintar_tienda(v, &instalados, &tienda_filtro, &tienda_busqueda, &estado_tienda);
+                    }
+                    t.tienda_pintada = true;
+                }
+            }
+            Event::UserEvent(Evento::RefrescarTienda) => {
                 refrescar = true;
             }
             Event::UserEvent(Evento::AbrirCarpeta) => {
@@ -1055,6 +1104,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 cargando: false,
                 visible: false,
                 fallo: false,
+                tienda_pintada: false,
             });
             siguiente += 1;
             activa = pestanas.len() - 1;
@@ -1064,7 +1114,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             *control_flow = ControlFlow::Exit;
             return;
         }
-        asegurar_vista(&mut pestanas, activa, &window, &proxy, &motor, &entorno);
+        asegurar_vista(&mut pestanas, activa, &window, &proxy, &motor, &entorno, &ruta_tienda_html, &tienda_filtro, &tienda_busqueda, &estado_tienda);
         // La pestaña activa queda normal; las inactivas y todo al minimizar pasan a bajo consumo.
         let ventana_visible = !minimizada;
         visibilidad(&barra, ventana_visible, &mut barra_visible);
