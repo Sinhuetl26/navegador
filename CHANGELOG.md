@@ -1,5 +1,12 @@
 # Notas de versión
 
+## 0.1.2
+
+- Nueva pestaña local tipo speed-dial con buscador y accesos directos a Google, YouTube, TikTok, Gmail, GitHub y LinkedIn.
+- Búsqueda configurable entre Google y DuckDuckGo desde la pantalla de configuración.
+- Barra de pestañas y navegación renovada con iconos SVG, y controles de ventana integrados en Windows.
+- Los instaladores incluyen Inno Setup, WiX MSI y bundle WiX con comprobación del WebView2 Runtime.
+
 ## 0.1.1
 
 - Se corrigió el fallo de inicio al instalar en `Program Files`: WebView2 ahora guarda su perfil en `%LOCALAPPDATA%\Navegador\WebView2`.

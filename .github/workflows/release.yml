@@ -56,7 +56,7 @@ jobs:
           wix extension add WixToolset.Util.wixext/5.0.2
           if ($LASTEXITCODE -ne 0) { throw "Could not install the WiX Util extension." }
           $projectRoot = (Get-Location).Path
-          $msiPath = Join-Path $projectRoot "target\release\Navegador-$env:APP_VERSION.msi"
+          $msiPath = Join-Path $projectRoot "dist\Navegador-$env:APP_VERSION.msi"
           $bootstrapper = Join-Path $projectRoot "target\release\WebView2Bootstrapper.exe"
           wix build installer\Navegador.wxs -arch x64 -d "AppVersion=$env:APP_VERSION" -d "ProjectRoot=$projectRoot" -o $msiPath
           if ($LASTEXITCODE -ne 0) { throw "WiX MSI compilation failed." }
@@ -66,7 +66,7 @@ jobs:
       - name: Generate SHA-256 sidecars
         shell: pwsh
         run: |
-          Get-ChildItem -Path "dist\Navegador-Setup-*.exe", "dist\Navegador-WiX-Setup-*.exe" | ForEach-Object {
+          Get-ChildItem -Path "dist\Navegador-Setup-*.exe", "dist\Navegador-*.msi", "dist\Navegador-WiX-Setup-*.exe" | ForEach-Object {
             $hash = (Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLowerInvariant()
             "$hash  $($_.Name)" | Set-Content -Encoding ascii "$($_.FullName).sha256"
           }
@@ -75,5 +75,17 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $assets = Get-ChildItem dist -File | ForEach-Object { $_.FullName }
+          $assetNames = @(
+            "Navegador-Setup-$env:APP_VERSION.exe",
+            "Navegador-Setup-$env:APP_VERSION.exe.sha256",
+            "Navegador-$env:APP_VERSION.msi",
+            "Navegador-$env:APP_VERSION.msi.sha256",
+            "Navegador-WiX-Setup-$env:APP_VERSION.exe",
+            "Navegador-WiX-Setup-$env:APP_VERSION.exe.sha256"
+          )
+          $assets = foreach ($name in $assetNames) {
+            $path = Join-Path "dist" $name
+            if (!(Test-Path -LiteralPath $path)) { throw "Missing release asset: $name" }
+            $path
+          }
           gh release create $env:GITHUB_REF_NAME @assets --verify-tag --generate-notes
