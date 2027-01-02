@@ -8,6 +8,7 @@ mod migration;
 mod omnibox;
 mod permissions;
 mod profiles;
+mod session_store;
 mod sidebar;
 mod sugerencias;
 mod theme_packs;
@@ -2557,7 +2558,28 @@ fn guardar(nombre: &str, datos: &[(String, String)]) {
     }
 }
 
-fn guardar_estado_sesion(pestanas: &[Pestana]) {
+fn guardar_estado_sesion(pestanas: &[Pestana], activa: usize) {
+    if !privado() && !pestanas.is_empty() {
+        let snapshot = session_store::Session {
+            version: 1,
+            active: activa.min(pestanas.len() - 1),
+            tabs: pestanas
+                .iter()
+                .map(|p| session_store::Tab {
+                    url: p.url.clone(),
+                    title: p.titulo.clone(),
+                    pinned: p.fijada,
+                    group: p.grupo,
+                    muted: p.silenciada,
+                })
+                .collect(),
+        };
+        if let Err(error) =
+            session_store::save(&carpeta().join("sesion-recuperacion.json"), &snapshot)
+        {
+            eprintln!("No se pudo guardar la sesión de recuperación: {error}");
+        }
+    }
     let abiertas: Vec<_> = pestanas
         .iter()
         .map(|t| (t.url.clone(), t.titulo.clone()))
@@ -2582,6 +2604,7 @@ fn guardar_estado_sesion(pestanas: &[Pestana]) {
 
 fn guardar_al_cerrar(
     pestanas: &[Pestana],
+    activa: usize,
     historial: &[(String, String)],
     visitas: &HashMap<String, omnibox::Visita>,
     ruta_visitas: &std::path::Path,
@@ -2589,7 +2612,7 @@ fn guardar_al_cerrar(
     visitas_pendientes: bool,
 ) {
     if sesion_pendiente {
-        guardar_estado_sesion(pestanas);
+        guardar_estado_sesion(pestanas, activa);
     }
     if visitas_pendientes && !privado() {
         omnibox::guardar(ruta_visitas, visitas);
@@ -2803,13 +2826,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     favicons_marcadores
         .retain(|url, icono| favicon_guardable(url) && imagen_favicon_guardable(icono));
     let mut fuentes_migracion: Vec<migration::SourceProfile> = Vec::new();
-    let mut sesion = leer("sesion.txt");
-    if cargar_valor_configuracion("inicio")
+    let iniciar_nueva = cargar_valor_configuracion("inicio")
         .ok()
         .flatten()
         .as_deref()
-        == Some("nueva")
-    {
+        == Some("nueva");
+    let sesion_guardada = if privado() || iniciar_nueva {
+        None
+    } else {
+        session_store::load(&carpeta().join("sesion-recuperacion.json"))
+    };
+    let mut sesion = if let Some(snapshot) = &sesion_guardada {
+        snapshot
+            .tabs
+            .iter()
+            .map(|p| (p.url.clone(), p.title.clone()))
+            .collect()
+    } else if privado() {
+        Vec::new()
+    } else {
+        leer("sesion.txt")
+    };
+    if iniciar_nueva {
         sesion.clear();
     }
     migrar_inicio_antiguo(&mut sesion);
@@ -2818,7 +2856,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let mut panel_abierto = false;
     let favicons_sesion = leer_favicons_sesion();
-    let fijadas: Vec<(String, bool)> = if privado() {
+    let fijadas: Vec<(String, bool)> = if let Some(snapshot) = &sesion_guardada {
+        snapshot
+            .tabs
+            .iter()
+            .map(|p| (p.url.clone(), p.pinned))
+            .collect()
+    } else if privado() {
         Vec::new()
     } else {
         fs::read(carpeta().join("fijadas.json"))
@@ -2834,7 +2878,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default()
     };
-    let membresias: Vec<(String, Option<u64>)> = if privado() {
+    let membresias: Vec<(String, Option<u64>)> = if let Some(snapshot) = &sesion_guardada {
+        snapshot
+            .tabs
+            .iter()
+            .map(|p| (p.url.clone(), p.group))
+            .collect()
+    } else if privado() {
         Vec::new()
     } else {
         fs::read(carpeta().join("pestanas-grupos.json"))
@@ -2842,7 +2892,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default()
     };
-    let silencios: Vec<(String, bool)> = if privado() {
+    let silencios: Vec<(String, bool)> = if let Some(snapshot) = &sesion_guardada {
+        snapshot
+            .tabs
+            .iter()
+            .map(|p| (p.url.clone(), p.muted))
+            .collect()
+    } else if privado() {
         Vec::new()
     } else {
         fs::read(carpeta().join("silencios.json"))
@@ -2887,7 +2943,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut suspensiones_pendientes: HashMap<usize, std::time::Instant> = HashMap::new();
     let mut media_activa: std::collections::HashSet<usize> = std::collections::HashSet::new();
     let mut recuperaciones: HashMap<usize, (std::time::Instant, u8)> = HashMap::new();
-    let mut activa = 0; // posición en la lista
+    let mut activa = sesion_guardada.as_ref().map_or(0, |s| s.active);
     let mut cerradas: Vec<PestanaCerrada> = Vec::new();
     let mut barra_visible = true;
     let mut lateral_visible = false;
@@ -4503,6 +4559,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         } else if otro == "configuracion" {
                             if let Some(i) = pestanas.iter().position(|t| t.url == AJUSTES) {
                                 activa = i;
+                                guardar_sesion = true;
                             } else {
                                 abrir = Some(AJUSTES.into());
                             }
@@ -4512,6 +4569,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         {
                             if let Some(i) = pestanas.iter().position(|t| t.id == id) {
                                 activa = i;
+                                guardar_sesion = true;
                                 pestanas[i].fallo = false;
                                 if let Some(gid) = pestanas[i].grupo && let Some(g) = grupos.iter_mut().find(|g| g.id == gid) && g.contraido {
                                     g.contraido = false;
@@ -4539,7 +4597,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         } else if otro == "window:maximize" {
                             window.set_maximized(!window.is_maximized());
                         } else if otro == "window:close" {
-                            guardar_al_cerrar(&pestanas, &historial, &visitas, &ruta_visitas, guardado_pendiente.is_some(), visitas_pendientes);
+                            guardar_al_cerrar(&pestanas, activa, &historial, &visitas, &ruta_visitas, guardado_pendiente.is_some(), visitas_pendientes);
                             *control_flow = ControlFlow::Exit;
                             return;
                         } else if otro == "window:drag" {
@@ -4586,7 +4644,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
-                guardar_al_cerrar(&pestanas, &historial, &visitas, &ruta_visitas, guardado_pendiente.is_some(), visitas_pendientes);
+                guardar_al_cerrar(&pestanas, activa, &historial, &visitas, &ruta_visitas, guardado_pendiente.is_some(), visitas_pendientes);
                 *control_flow = ControlFlow::Exit;
                 return;
             }
@@ -4596,7 +4654,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(update) = actualizacion_pendiente.take() {
                 match updater::launch_interactive(&update) {
                     Ok(_) => {
-                        guardar_al_cerrar(&pestanas, &historial, &visitas, &ruta_visitas, guardado_pendiente.is_some(), visitas_pendientes);
+                        guardar_al_cerrar(&pestanas, activa, &historial, &visitas, &ruta_visitas, guardado_pendiente.is_some(), visitas_pendientes);
                         *control_flow = ControlFlow::Exit;
                         return;
                     }
@@ -4743,7 +4801,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             guardado_pendiente.get_or_insert_with(|| ahora + std::time::Duration::from_millis(400));
         }
         if guardado_pendiente.is_some_and(|t| t <= ahora) {
-            guardar_al_cerrar(&pestanas, &historial, &visitas, &ruta_visitas, true, visitas_pendientes);
+            guardar_al_cerrar(&pestanas, activa, &historial, &visitas, &ruta_visitas, true, visitas_pendientes);
             guardado_pendiente = None;
             visitas_pendientes = false;
         }
