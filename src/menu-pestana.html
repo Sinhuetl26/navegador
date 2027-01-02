@@ -1,0 +1,6 @@
+<!doctype html><html lang="es"><meta charset="utf-8"><style>
+:root{color-scheme:dark;font:13px 'Segoe UI',sans-serif;color:#edf3ff;background:#202735}body{margin:0;padding:6px}button{display:block;width:100%;border:0;border-radius:7px;background:transparent;color:inherit;text-align:left;padding:9px 11px;font:inherit;cursor:pointer}button:hover,button:focus-visible{background:#354155;outline:none}body.light{color-scheme:light;background:#f4f6fa;color:#172033}body.light button:hover{background:#dce3ee}
+</style><body><main id="menu"></main><script>
+function configurarMenu(opciones,claro){document.body.classList.toggle('light',claro);const menu=document.getElementById('menu');menu.replaceChildren();for(const [nombre,accion] of opciones){const b=document.createElement('button');b.textContent=nombre;b.onclick=()=>window.ipc.postMessage(accion);menu.append(b)}}
+addEventListener('keydown',e=>{if(e.key==='Escape')window.ipc.postMessage('popup:close')});window.ipc.postMessage('tab:menu:ready');
+</script></body></html>
