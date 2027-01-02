@@ -1587,6 +1587,7 @@ fn crear_vista(
         .with_initialization_script(ATAJOS)
         .with_initialization_script(OBSERVAR_MEDIA)
         .with_initialization_script(include_str!("atajos-navegacion.js"))
+        .with_initialization_script(include_str!("picture-in-picture.js"))
         .with_initialization_script_for_main_only(include_str!("buscar-en-pagina.js"), false)
         // Filtra los anuncios de YouTube en la propia pagina, tambien dentro de iframes.
         .with_initialization_script_for_main_only(include_str!("youtube.js"), false)
