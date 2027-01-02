@@ -1,14 +1,14 @@
 <div align="center">
   <img src="assets/brand/mazatl-portada.svg" alt="Mazatl, navegador de escritorio para Windows" width="900">
   <p>
-    <a href="https://github.com/Sinhuetl26/navegador/releases/latest"><strong>Descargar para Windows</strong></a>
+    <a href="https://github.com/Sinhuetl26/Mazatl/releases/latest"><strong>Descargar para Windows</strong></a>
     · <a href="docs/guia-funciones.md">Guía de funciones</a>
     · <a href="docs/prioridad-3.md">Estado del proyecto</a>
     · <a href="LICENSE">Licencia</a>
   </p>
   <p>
-    <a href="https://github.com/Sinhuetl26/navegador/actions/workflows/ci.yml"><img src="https://github.com/Sinhuetl26/navegador/actions/workflows/ci.yml/badge.svg" alt="Pruebas de Windows"></a>
-    <a href="https://github.com/Sinhuetl26/navegador/releases/latest"><img src="https://img.shields.io/github/v/release/Sinhuetl26/navegador?label=Release" alt="Última versión"></a>
+    <a href="https://github.com/Sinhuetl26/Mazatl/actions/workflows/ci.yml"><img src="https://github.com/Sinhuetl26/Mazatl/actions/workflows/ci.yml/badge.svg" alt="Pruebas de Windows"></a>
+    <a href="https://github.com/Sinhuetl26/Mazatl/releases/latest"><img src="https://img.shields.io/github/v/release/Sinhuetl26/navegador?label=Release" alt="Última versión"></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/licencia-GPL--3.0--or--later-83b7ff" alt="GPL 3.0 o posterior"></a>
   </p>
 </div>
@@ -26,13 +26,13 @@
 
 ## Descargar
 
-Mazatl **0.1.8** presenta la marca en la aplicación y en el icono de la barra de tareas. Descarga desde [GitHub Releases](https://github.com/Sinhuetl26/navegador/releases/latest).
+Mazatl **0.1.9** presenta la marca en la aplicación y corrige la comprobación de actualizaciones desde GitHub Releases.
 
 | Paquete | Uso |
 | --- | --- |
-| `Navegador-Setup-0.1.8.exe` | Instalación recomendada con Inno Setup |
-| `Navegador-WiX-Setup-0.1.8.exe` | Instalador alternativo con WiX |
-| `Navegador-0.1.8.msi` | Paquete MSI para instalación directa |
+| `Navegador-Setup-0.1.9.exe` | Instalación recomendada con Inno Setup |
+| `Navegador-WiX-Setup-0.1.9.exe` | Instalador alternativo con WiX |
+| `Navegador-0.1.9.msi` | Paquete MSI para instalación directa |
 
 Los archivos `.sha256` se publican junto a los instaladores. WebView2 Runtime es necesario para ejecutar la aplicación.
 
@@ -77,7 +77,7 @@ La integración continua ejecuta las pruebas y compila en Windows. La publicaci�
 
 ## Contribuir
 
-Consulta [CONTRIBUTING.md](CONTRIBUTING.md) para preparar cambios y reportar problemas. Las propuestas y los errores se pueden registrar en [Issues](https://github.com/Sinhuetl26/navegador/issues).
+Consulta [CONTRIBUTING.md](CONTRIBUTING.md) para preparar cambios y reportar problemas. Las propuestas y los errores se pueden registrar en [Issues](https://github.com/Sinhuetl26/Mazatl/issues).
 
 ## Licencia
 

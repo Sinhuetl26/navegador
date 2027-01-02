@@ -1,5 +1,9 @@
 # Notas de versión
 
+## 0.1.9
+
+- Corregida la comprobación de actualizaciones después de renombrar el repositorio a Mazatl. El navegador consulta el repositorio actual y acepta los enlaces de descarga que GitHub publica para esa ruta.
+
 ## 0.1.8
 
 - Corregido el icono de la ventana y de la barra de tareas para que muestre el venado de Mazatl en lugar del símbolo anterior.

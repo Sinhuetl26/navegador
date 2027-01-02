@@ -10,8 +10,8 @@ use std::{
     time::Duration,
 };
 
-const API_URL: &str = "https://api.github.com/repos/Sinhuetl26/navegador/releases/latest";
-const RELEASE_ASSET_PREFIX: &str = "https://github.com/Sinhuetl26/navegador/releases/download/";
+const API_URL: &str = "https://api.github.com/repos/Sinhuetl26/Mazatl/releases/latest";
+const RELEASE_ASSET_PREFIX: &str = "https://github.com/Sinhuetl26/Mazatl/releases/download/";
 const MAX_INSTALLER_SIZE: u64 = 256 * 1024 * 1024;
 
 #[derive(Deserialize)]
@@ -38,7 +38,7 @@ type UpdateResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
 pub fn download_latest() -> UpdateResult<Option<PendingUpdate>> {
     let current = Version::parse(env!("CARGO_PKG_VERSION"))?;
     let client = Client::builder()
-        .user_agent(format!("Navegador/{}", current))
+        .user_agent(format!("Mazatl/{}", current))
         .timeout(Duration::from_secs(90))
         .build()?;
     let release = client
