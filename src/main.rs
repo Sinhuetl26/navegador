@@ -785,6 +785,72 @@ struct Pestana {
     preview: Option<String>,
 }
 
+struct PestanaCerrada {
+    url: String,
+    titulo: String,
+    favicon: Option<String>,
+    fijada: bool,
+    grupo: Option<u64>,
+    silenciada: bool,
+    posicion: usize,
+}
+
+impl PestanaCerrada {
+    fn desde(tab: &Pestana, posicion: usize) -> Self {
+        Self {
+            url: tab.url.clone(),
+            titulo: tab.titulo.clone(),
+            favicon: tab.favicon.clone(),
+            fijada: tab.fijada,
+            grupo: tab.grupo,
+            silenciada: tab.silenciada,
+            posicion,
+        }
+    }
+
+    fn restaurar(self, id: usize, pestanas: &mut Vec<Pestana>, grupos: &[GrupoPestanas]) -> usize {
+        let fijadas = pestanas.iter().filter(|p| p.fijada).count();
+        let grupo = self
+            .grupo
+            .filter(|id| !self.fijada && grupos.iter().any(|g| g.id == *id));
+        let mut posicion = if self.fijada {
+            self.posicion.min(fijadas)
+        } else {
+            self.posicion.clamp(fijadas, pestanas.len())
+        };
+        if let Some(grupo) = grupo {
+            let miembros: Vec<_> = pestanas
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| p.grupo == Some(grupo))
+                .map(|(i, _)| i)
+                .collect();
+            if let (Some(&primero), Some(&ultimo)) = (miembros.first(), miembros.last()) {
+                posicion = posicion.clamp(primero, ultimo + 1);
+            }
+        }
+        pestanas.insert(
+            posicion,
+            Pestana {
+                id,
+                vista: None,
+                url: self.url,
+                titulo: self.titulo,
+                favicon: self.favicon,
+                cargando: false,
+                visible: false,
+                fallo: false,
+                fijada: self.fijada,
+                grupo,
+                audio: false,
+                silenciada: self.silenciada,
+                preview: None,
+            },
+        );
+        posicion
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 struct GrupoPestanas {
     id: u64,
@@ -2717,7 +2783,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut media_activa: std::collections::HashSet<usize> = std::collections::HashSet::new();
     let mut recuperaciones: HashMap<usize, (std::time::Instant, u8)> = HashMap::new();
     let mut activa = 0; // posición en la lista
-    let mut cerradas: Vec<String> = Vec::new();
+    let mut cerradas: Vec<PestanaCerrada> = Vec::new();
     let mut barra_visible = true;
     let mut lateral_visible = false;
     let mut popup: Option<(WebView, &'static str)> = None;
@@ -2775,6 +2841,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         *control_flow = suspensiones_pendientes.values().copied().chain(guardado_pendiente)
             .min().map_or(ControlFlow::Wait, ControlFlow::WaitUntil);
         let mut abrir: Option<String> = None;
+        let mut restaurar_cerrada = false;
         let mut enfocar_nueva = false;
         let mut abrir_multiples: Vec<String> = Vec::new();
         let mut cerrar: Option<usize> = None;
@@ -3245,7 +3312,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 match k.as_str() {
                     "t" => abrir = Some(INICIO.into()),
                     "A" => { let _ = proxy.send_event(Evento::Barra("tab:search".into())); }
-                    "T" => abrir = cerradas.pop(),
+                    "T" => restaurar_cerrada = true,
                     "w" => cerrar = Some(id),
                     "l" => {
                         let _ = barra.focus();
@@ -4121,7 +4188,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                     "nueva" | "k:t" => abrir = Some(INICIO.into()),
-                    "k:T" => abrir = cerradas.pop(),
+                    "k:T" => restaurar_cerrada = true,
                     "k:w" => cerrar = Some(t.id),
                     "actualizar" => {
                         let _ = lateral.evaluate_script("actualizacionEstado('checking','')");
@@ -4367,12 +4434,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             media_activa.remove(&pestanas[i].id);
             suspensiones_pendientes.remove(&pestanas[i].id);
             popup = None;
-            cerradas.push(pestanas.remove(i).url);
+            cerradas.push(PestanaCerrada::desde(&pestanas[i], i));
+            if cerradas.len() > 50 { cerradas.remove(0); }
+            pestanas.remove(i);
             if i < activa || activa >= pestanas.len() {
                 activa = activa.saturating_sub(1);
             }
             guardar_sesion = true;
           }
+        }
+        if restaurar_cerrada && let Some(cerrada) = cerradas.pop() {
+            activa = cerrada.restaurar(siguiente, &mut pestanas, &grupos);
+            siguiente += 1;
+            guardar_sesion = true;
         }
         if pestanas.is_empty() && guardar_sesion {
             abrir = Some(INICIO.into());
@@ -4564,6 +4638,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restaurar_cerrada_conserva_estado_y_respeta_grupos_eliminados() {
+        let mut tabs = Vec::new();
+        let cerrada = PestanaCerrada {
+            url: "https://example.com/".into(),
+            titulo: "Ejemplo".into(),
+            favicon: Some("icono".into()),
+            fijada: false,
+            grupo: Some(42),
+            silenciada: true,
+            posicion: 10,
+        };
+        assert_eq!(cerrada.restaurar(7, &mut tabs, &[]), 0);
+        assert_eq!(tabs[0].id, 7);
+        assert_eq!(tabs[0].titulo, "Ejemplo");
+        assert!(tabs[0].silenciada);
+        assert_eq!(tabs[0].grupo, None);
+        assert_eq!(tabs[0].favicon.as_deref(), Some("icono"));
+    }
 
     #[test]
     fn reordenar_respeta_fijadas_y_conserva_activa() {
