@@ -1,40 +1,75 @@
-# Navegador
+<div align="center">
+  <img src="assets/brand/portada.svg" alt="Navegador, navegador de escritorio para Windows" width="900">
+  <p>
+    <a href="https://github.com/Sinhuetl26/navegador/releases/latest"><strong>Descargar para Windows</strong></a>
+    · <a href="docs/guia-funciones.md">Guía de funciones</a>
+    · <a href="docs/prioridad-3.md">Estado del proyecto</a>
+    · <a href="LICENSE">Licencia</a>
+  </p>
+  <p>
+    <a href="https://github.com/Sinhuetl26/navegador/actions/workflows/ci.yml"><img src="https://github.com/Sinhuetl26/navegador/actions/workflows/ci.yml/badge.svg" alt="Pruebas de Windows"></a>
+    <a href="https://github.com/Sinhuetl26/navegador/releases/latest"><img src="https://img.shields.io/github/v/release/Sinhuetl26/navegador?label=Release" alt="Última versión"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/licencia-GPL--3.0--or--later-83b7ff" alt="GPL 3.0 o posterior"></a>
+  </p>
+</div>
 
-Consulta [Validación y rendimiento](docs/validacion-y-rendimiento.md) para las pruebas locales, las mediciones de procesos y las limitaciones actuales de favicons y extensiones.
-
-Navegador ligero para Windows, escrito en Rust y basado en Microsoft Edge WebView2.
+Navegador es un navegador de escritorio para Windows desarrollado en Rust sobre Microsoft Edge WebView2. Su objetivo es ofrecer una experiencia personalizable y ligera para la navegación cotidiana.
 
 ## Descargar
 
-La versión **0.1.6** se distribuye mediante [GitHub Releases](https://github.com/Sinhuetl26/navegador/releases/tag/v0.1.6). Descarga `Navegador-Setup-0.1.6.exe` o el bundle `Navegador-WiX-Setup-0.1.6.exe`. También puedes instalar `Navegador-0.1.6.msi` directamente. Cada instalador incluye un archivo `.sha256` para verificarlo.
+La versión estable publicada es **0.1.6**. En [GitHub Releases](https://github.com/Sinhuetl26/navegador/releases/latest) encontrarás estos paquetes
 
-## Funciones
+| Paquete | Uso |
+| --- | --- |
+| `Navegador-Setup-0.1.6.exe` | Instalación recomendada con Inno Setup |
+| `Navegador-WiX-Setup-0.1.6.exe` | Instalador alternativo con WiX |
+| `Navegador-0.1.6.msi` | Paquete MSI para instalación directa |
 
-- Pestañas fijadas y agrupadas, búsqueda de pestañas abiertas y recuperación de pestañas cerradas.
-- Vista previa, controles de audio, búsqueda en la página y atajos de navegación.
-- Barra de herramientas configurable y recuperación de sesiones mediante instantáneas.
-- Pruebas locales de estabilidad y medición de recursos descritas en [Prioridad 3](docs/prioridad-3.md).
+Los archivos `.sha256` se publican junto a los instaladores. WebView2 Runtime es necesario para ejecutar la aplicación.
 
-- Pestañas que se pueden crear, cerrar y reordenar arrastrándolas.
-- Resaltado de pestañas al pasar el mouse y actualizaciones de la barra agrupadas para reducir trabajo repetido.
-- Sugerencias de dirección con búsquedas anteriores, resultados del motor, historial y marcadores. Las filas enriquecidas aparecen cuando hay imagen y descripción disponibles.
-- Menús independientes de descargas y extensiones. Las sugerencias en línea de la ventana privada se habilitan expresamente desde su menú.
-- Página local de nueva pestaña con buscador y accesos directos a sitios frecuentes.
-- Búsqueda desde la barra y nuevas pestañas con Google, DuckDuckGo o motores personalizados.
-- Barra de pestañas y navegación con iconos, controles de ventana y configuración integrados.
-- Configuración organizada por tareas: búsqueda, inicio de sesión, apariencia, privacidad y datos, con filtro de opciones.
-- Motores de búsqueda personalizados por perfil mediante plantillas HTTPS con `{searchTerms}`; se validan y se pueden quitar desde Configuración.
-- Inicio configurable entre nueva pestaña y restauración de sesión, además de interruptores reales para bloqueo, autorrelleno y guardado de contraseñas WebView2.
-- Historial y marcadores locales, con opción de restaurar la sesión o empezar con una pestaña nueva.
-- Detección de perfiles locales de Chrome, Edge, Opera y Opera GX; importa marcadores, historial y páginas de inicio, y reconoce el buscador compatible.
-- Bloqueo de anuncios y rastreadores con EasyList y EasyPrivacy.
-- Suspensión de pestañas inactivas para reducir el uso de memoria.
-- Acción para borrar el historial, la caché y las cookies.
-- Comprobación manual de actualizaciones desde GitHub Releases con validación SHA-256.
-- Gestor de extensiones locales desempaquetadas de WebView2; Edge Add-ons se abre externamente y no instala complementos desde su catálogo.
-- Fondos de nueva pestaña con diez temas, imágenes y vídeos locales, y wallpapers compatibles validados.
-- Tema claro corregido, colores de acento, favicons por pestaña y menú lateral para navegación, personalización y extensiones.
+## Qué puedes hacer
 
-Puedes importar un paquete visual local desde una carpeta con `theme.json`. El archivo acepta `name`, `theme` (`claro` o `oscuro`), `accent` (`#RRGGBB`) y `wallpaper` (ruta relativa a una imagen o vídeo del paquete). No admite ni ejecuta CSS o JavaScript externos.
+- Organizar pestañas con grupos, fijación, vistas previas y búsqueda por título o dirección.
+- Buscar desde la barra con sugerencias, historial y marcadores.
+- Recuperar pestañas cerradas y restaurar sesiones.
+- Personalizar la barra, los colores y la página de nueva pestaña.
+- Gestionar descargas y extensiones locales compatibles con WebView2.
+- Usar atajos, buscar texto en una página y controlar el audio por pestaña.
 
-La migración se ejecuta al elegir un perfil detectado y mezcla marcadores e historial, además de abrir las páginas de inicio configuradas en pestañas. Las extensiones se revisan individualmente antes de instalarlas. Chrome protege credenciales con cifrado vinculado a la aplicación en Windows, y WebView2 no ofrece una API general para importar perfiles de otros navegadores; por eso no se copian bases de contraseñas, cookies ni sesiones. Para trasladar contraseñas, exporta un CSV desde el navegador de origen y usa «Contraseñas importadas». Navegador cifra su almacén con DPAPI para tu cuenta de Windows, muestra entradas solo para el origen exacto y rellena únicamente al pulsar «Usar». El CSV exportado sigue siendo texto legible y debes borrarlo después. En Configuración puedes activar el autorrelleno y el guardado de nuevas contraseñas de WebView2.
+La compatibilidad de extensiones y de imagen en imagen depende de WebView2 y de cada sitio. Consulta la [guía de funciones](docs/guia-funciones.md) para conocer los controles y las limitaciones.
+
+## Compilar desde el código
+
+Se necesita Windows, Rust estable con Cargo y WebView2 Runtime. Desde la raíz del proyecto
+
+```powershell
+cargo test
+cargo run
+```
+
+Para generar la compilación optimizada
+
+```powershell
+cargo build --release
+```
+
+La integración continua ejecuta las pruebas y compila en Windows. La publicación de instaladores se realiza mediante el [flujo de release](.github/workflows/release.yml).
+
+## Documentación
+
+| Documento | Contenido |
+| --- | --- |
+| [Guía de funciones](docs/guia-funciones.md) | Uso, personalización y límites actuales |
+| [Identidad visual](docs/identidad.md) | Símbolo, colores y recursos del proyecto |
+| [Validación y rendimiento](docs/validacion-y-rendimiento.md) | Procedimientos de prueba y medición |
+| [Prioridad 1](docs/prioridad-1.md) · [2](docs/prioridad-2.md) · [3](docs/prioridad-3.md) | Avances y validaciones pendientes |
+| [Privacidad](docs/PRIVACIDAD.md) | Datos locales y conexiones de la aplicación |
+| [Cambios](CHANGELOG.md) | Notas de cada versión |
+
+## Contribuir
+
+Consulta [CONTRIBUTING.md](CONTRIBUTING.md) para preparar cambios y reportar problemas. Las propuestas y los errores se pueden registrar en [Issues](https://github.com/Sinhuetl26/navegador/issues).
+
+## Licencia
+
+Distribuido bajo [GPL-3.0-or-later](LICENSE).

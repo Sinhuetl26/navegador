@@ -1,0 +1,18 @@
+name: Proponer una función
+description: Comparte una mejora para Navegador.
+body:
+  - type: textarea
+    attributes:
+      label: Necesidad
+      description: Explica qué problema de uso quieres resolver.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Propuesta
+      description: Describe cómo esperas que funcione.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Contexto adicional
