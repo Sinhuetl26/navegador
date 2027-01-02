@@ -140,6 +140,7 @@ svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
   </button>
   <div id="tab-list" role="tablist" aria-label="Pestañas"></div>
   <button id="newtab" title="Nueva pestaña" aria-label="Nueva pestaña"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+  <button id="searchtabs" class="tool" title="Buscar pestañas (Ctrl+Mayús+A)" aria-label="Buscar pestañas"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg></button>
   <div id="drag-space" class="drag-area" aria-hidden="true"></div>
   <div id="window-controls" aria-label="Controles de ventana">
    <button class="win" data-m="window:minimize" title="Minimizar" aria-label="Minimizar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
@@ -169,7 +170,7 @@ function ajustarPestanas(){
  if(!cantidad){lista.style.width='0px';lista.dataset.overflow='false';return}
  const estilo=getComputedStyle(fila),gapFila=parseFloat(estilo.columnGap)||0;
  const padding=(parseFloat(estilo.paddingLeft)||0)+(parseFloat(estilo.paddingRight)||0);
- const fijo=$('brand').getBoundingClientRect().width+$('newtab').offsetWidth+
+ const fijo=$('brand').getBoundingClientRect().width+$('newtab').offsetWidth+$('searchtabs').offsetWidth+
   (parseFloat(getComputedStyle($('drag-space')).minWidth)||0)+$('window-controls').offsetWidth;
  const disponible=Math.max(0,fila.clientWidth-padding-fijo-gapFila*4);
  const gapPestana=parseFloat(getComputedStyle(lista).columnGap)||0;
@@ -343,6 +344,8 @@ function actualizarApariencia(tema,fondo,tipo,fuente,acento){document.body.datas
 document.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>send(b.dataset.m));
 $('downloads-nav').addEventListener('click',()=>{$('downloads-nav').dataset.unread='false';$('downloads-nav').title='Descargas'});
 $('newtab').onclick=()=>send('nueva');
+$('searchtabs').onclick=()=>send('tab:search');
+addEventListener('keydown',e=>{if(e.ctrlKey&&e.shiftKey&&e.key.toLowerCase()==='a'){e.preventDefault();send('tab:search')}});
 $('brand').onclick=e=>{e.stopPropagation();send('menu:toggle')};
 $('rec').onclick=()=>send(cargando?'detener':'recargar');
 function pintarMarcadores(items){
@@ -589,6 +592,7 @@ body[data-theme="claro"]{color-scheme:light;--text:#172033;--muted:#4b596f;--acc
 <script>const $=id=>document.getElementById(id),estado=$('status');function informarConfiguracion(ok,m){estado.textContent=m;estado.className=ok?'ok':'error'}function actualizarApariencia(t,f,k,s,a){document.body.dataset.theme=t;if(/^#[0-9a-fA-F]{6}$/.test(a)){document.body.style.setProperty('--accent',a);document.body.style.setProperty('--focus',a)}}$('search-engine').value='__SEARCH_ENGINE__';$('startup-mode').value='__STARTUP_MODE__';let providers=JSON.parse(__PROVIDERS_JSON__);function renderProviders(){const host=$('provider-list');host.replaceChildren();for(const p of providers.filter(x=>x.id.startsWith('custom-'))){const row=document.createElement('div');row.style.cssText='display:flex;align-items:center;gap:5px;margin-top:5px';const name=document.createElement('span');name.textContent=p.nombre;name.style.flex='1';const del=document.createElement('button');del.className='quick-link';del.textContent='Quitar';del.onclick=()=>window.ipc.postMessage('motor:remove:'+p.id);row.append(name,del);host.append(row)}}function actualizarProveedores(data,selected){providers=data;const select=$('search-engine');select.replaceChildren(...providers.map(p=>{const option=document.createElement('option');option.value=p.id;option.textContent=p.nombre;return option}));select.value=selected;renderProviders()}renderProviders();function sendSetting(key,value){estado.className='';estado.textContent='Guardando…';window.ipc.postMessage(key+':'+value)}$('search-engine').onchange=e=>window.ipc.postMessage('motor:'+e.target.value);$('provider-add').onclick=()=>{const name=$('provider-name').value.trim(),template=$('provider-template').value.trim();if(!name||!template){informarConfiguracion(false,'Completa el nombre y la plantilla del motor.');return}window.ipc.postMessage('motor:add:'+JSON.stringify([name,template]))};$('startup-mode').onchange=e=>sendSetting('inicio',e.target.value);for(const [id,key] of [['adblock-enabled','bloqueador'],['autofill-enabled','autofill'],['password-save-enabled','password_save']])$(id).onchange=e=>sendSetting(key,e.target.checked?'true':'false');$('clear-data').onclick=()=>{if(confirm('¿Borrar el historial, la caché y las cookies de este perfil?'))window.ipc.postMessage('borrar')};const input=$('settings-search'),cards=[...document.querySelectorAll('.card[data-search]')],nav=[...document.querySelectorAll('.nav a')];input.oninput=()=>{const q=input.value.trim().toLocaleLowerCase();for(const c of cards)c.hidden=!!q&&!((c.dataset.search+' '+c.innerText).toLocaleLowerCase().includes(q));for(const g of document.querySelectorAll('.group'))g.hidden=!!q&&!g.querySelector('.card:not([hidden])')};const obs=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting)nav.forEach(a=>a.classList.toggle('active',a.hash==='#'+e.target.id))}),{rootMargin:'-20% 0px -70% 0px'});document.querySelectorAll('.group').forEach(g=>obs.observe(g));</script></body></html>"##;
 
 const ATAJOS: &str = r#"addEventListener('keydown',e=>{const k=e.key.toLowerCase();
+if(e.isTrusted&&e.ctrlKey&&e.shiftKey&&k==='a'){e.preventDefault();window.ipc.postMessage('k:A');return}
 if(e.isTrusted&&e.ctrlKey&&'ltw'.includes(k)){e.preventDefault();window.ipc.postMessage('k:'+(k==='t'&&e.shiftKey?'T':k))}},true);"#;
 
 const ALTO_BARRA: f64 = 125.0;
@@ -3171,6 +3175,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 refrescar = true;
                 match k.as_str() {
                     "t" => abrir = Some(INICIO.into()),
+                    "A" => { let _ = proxy.send_event(Evento::Barra("tab:search".into())); }
                     "T" => abrir = cerradas.pop(),
                     "w" => cerrar = Some(id),
                     "l" => {
@@ -3191,7 +3196,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let t = &pestanas[activa];
                 // SAFETY (GoBack, GoForward, Stop): mismo hilo que creó el WebView.
                 match m.as_str() {
+                    "tab:search" => {
+                        if popup.as_ref().is_some_and(|(_,tipo)| *tipo == "tab-search") { popup = None; }
+                        else {
+                            popup = None;
+                            let p = proxy.clone();
+                            if let Ok(vista) = WebViewBuilder::new().with_environment(entorno.clone())
+                                .with_html(include_str!("menu-pestana.html")).with_bounds(popup_bounds(&window))
+                                .with_ipc_handler(move |msg| { let _ = p.send_event(Evento::Barra(msg.body().clone())); })
+                                .build_as_child(&window) { popup = Some((vista, "tab-search")); }
+                        }
+                    }
                     "tab:menu:ready" => {
+                        if let Some((vista, "tab-search")) = &popup {
+                            let datos: Vec<_> = pestanas.iter().map(|p| (p.id, &p.titulo, &p.url)).collect();
+                            if let Ok(json) = serde_json::to_string(&datos) {
+                                let _ = vista.evaluate_script(&format!("configurarBusqueda({json},{})", tema == Tema::Claro));
+                            }
+                            let _ = vista.focus();
+                        }
                         if let Some((vista, "tab-menu")) = &popup
                             && let Ok(opciones) = serde_json::to_string(&menu_pestana_opciones) {
                             let _ = vista.evaluate_script(&format!("configurarMenu({opciones},{})", tema == Tema::Claro));

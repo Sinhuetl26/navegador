@@ -1,6 +1,10 @@
 <!doctype html><html lang="es"><meta charset="utf-8"><style>
 :root{color-scheme:dark;font:13px 'Segoe UI',sans-serif;color:#edf3ff;background:#202735}body{margin:0;padding:6px}button{display:block;width:100%;border:0;border-radius:7px;background:transparent;color:inherit;text-align:left;padding:9px 11px;font:inherit;cursor:pointer}button:hover,button:focus-visible{background:#354155;outline:none}body.light{color-scheme:light;background:#f4f6fa;color:#172033}body.light button:hover{background:#dce3ee}
 input{box-sizing:border-box;width:100%;margin:5px 0;padding:7px;border:1px solid #66738a;border-radius:6px;background:transparent;color:inherit}label{display:block;padding:5px}
+.search-result{display:flex;flex-direction:column;align-items:flex-start;gap:3px;overflow:hidden}
+.search-result span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.search-result small{color:inherit;opacity:.7;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.search-result[aria-selected=true]{background:#354155}body.light .search-result[aria-selected=true]{background:#dce3ee}
 </style><body><main id="menu"></main><script>
 function formularioGrupo(accion,datos={}){
  const menu=document.getElementById('menu');menu.replaceChildren();
@@ -11,5 +15,21 @@ function formularioGrupo(accion,datos={}){
  menu.append(nombre,color,guardar);nombre.focus();nombre.onkeydown=e=>{if(e.key==='Enter')guardar.click()};
 }
 function configurarMenu(opciones,claro){document.body.classList.toggle('light',claro);const menu=document.getElementById('menu');menu.replaceChildren();for(const [nombre,accion,datos] of opciones){const b=document.createElement('button');b.textContent=nombre;b.onclick=()=>accion.startsWith('form:')?formularioGrupo(accion.slice(5),datos):window.ipc.postMessage(accion);menu.append(b)}}
+function configurarBusqueda(datos,claro){
+ document.body.classList.toggle('light',claro);
+ const menu=document.getElementById('menu');menu.replaceChildren();
+ const input=document.createElement('input'),resultados=document.createElement('div');
+ input.type='search';input.placeholder='Buscar pestañas abiertas';input.setAttribute('aria-label',input.placeholder);
+ menu.append(input,resultados);let seleccion=0,filtradas=[];
+ function marcar(){[...resultados.children].forEach((b,i)=>b.setAttribute('aria-selected',String(i===seleccion)));resultados.children[seleccion]?.scrollIntoView({block:'nearest'})}
+ function render(){
+  const q=input.value.trim().toLocaleLowerCase();filtradas=datos.filter(([id,t,u])=>(t+' '+u).toLocaleLowerCase().includes(q));seleccion=0;resultados.replaceChildren();
+  for(const [id,t,u] of filtradas){const b=document.createElement('button'),titulo=document.createElement('span'),url=document.createElement('small');b.className='search-result';titulo.textContent=t||u;url.textContent=u;b.append(titulo,url);b.onclick=()=>window.ipc.postMessage('ver:'+id);resultados.append(b)}
+  if(!filtradas.length){const p=document.createElement('p');p.textContent='No hay pestañas coincidentes';resultados.append(p)}else marcar();
+ }
+ input.oninput=render;
+ input.onkeydown=e=>{if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();seleccion=Math.max(0,Math.min(filtradas.length-1,seleccion+(e.key==='ArrowDown'?1:-1)));marcar()}else if(e.key==='Enter'&&filtradas[seleccion]){e.preventDefault();window.ipc.postMessage('ver:'+filtradas[seleccion][0])}};
+ render();input.focus();
+}
 addEventListener('keydown',e=>{if(e.key==='Escape')window.ipc.postMessage('popup:close')});window.ipc.postMessage('tab:menu:ready');
 </script></body></html>
