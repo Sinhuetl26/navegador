@@ -7,6 +7,6 @@ Cada función se verifica y se guarda en un commit independiente.
 - [x] Menú contextual de pestañas con apertura, duplicación, recarga, cierre múltiple y acciones de grupos.
 - [x] Indicador de reproducción y control de silencio por pestaña, con preferencia persistente.
 - [x] Búsqueda de pestañas abiertas por título y dirección, con teclado y acceso Ctrl+Mayús+A.
-- [ ] Previsualizaciones de pestañas cuando el runtime lo permita.
+- [x] Previsualizaciones al mantener el puntero sobre una pestaña, con capturas de WebView2 en memoria y límite de caché de 16 MiB. Las pestañas sin captura disponible no muestran imagen.
 - [ ] Recuperación de pestañas cerradas con el estado disponible.
 - [ ] Búsqueda dentro de la página con coincidencias resaltadas.

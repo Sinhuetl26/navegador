@@ -44,7 +44,7 @@ use tao::{
 use wallpaper::{FONDOS_INICIO, FondoInicio, FondoPersonalizado, TipoMediaFondo};
 use webview2_com::{
     BrowserExtensionEnableCompletedHandler, BrowserExtensionRemoveCompletedHandler,
-    FaviconChangedEventHandler, GetFaviconCompletedHandler,
+    CapturePreviewCompletedHandler, FaviconChangedEventHandler, GetFaviconCompletedHandler,
     IsDocumentPlayingAudioChangedEventHandler, Microsoft::Web::WebView2::Win32::*,
     ProcessFailedEventHandler, ProfileAddBrowserExtensionCompletedHandler,
     ProfileGetBrowserExtensionsCompletedHandler, TrySuspendCompletedHandler,
@@ -224,6 +224,8 @@ function pintar(tabs,activa,dir,marcado,carga){
    d.oncontextmenu=e=>{e.preventDefault();send('tab:context:'+id+':'+e.clientX)};
    d.onkeydown=e=>{if(e.target!==d)return;if(e.key==='Enter'||e.key===' '){e.preventDefault();send('ver:'+id)}else if(e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10')){e.preventDefault();send('tab:context:'+id+':'+d.getBoundingClientRect().left)}};
    d.onpointerdown=e=>{if(e.button!==0||e.target.closest('button'))return;arrastre={id,d,iniX:e.clientX,movido:false}}
+   let espera;d.onmouseenter=()=>{espera=setTimeout(()=>{if(!arrastre)send('tab:preview:'+id+':'+d.getBoundingClientRect().left)},650)};
+   d.onmouseleave=()=>{clearTimeout(espera);send('tab:preview:hide')};
   }else conservarIcono(d,favicon);
   const primero=grupo&&!gruposVistos.has(grupo.id);if(grupo)gruposVistos.add(grupo.id);
   const clase='t'+(id===activa?' a':'')+(fijada?' fijada':'')+(grupo?' grouped':'')+(grupo?.contraido?(primero?' group-collapsed':' group-hidden'):'');if(d.className!==clase)d.className=clase;
@@ -606,6 +608,7 @@ enum Evento {
     Atajo(usize, String),
     Media(usize, bool),
     Audio(usize, bool),
+    Preview(usize, Option<String>),
     SugerenciasBusqueda(String, Vec<String>),
     EntidadBusqueda(String, Option<sugerencias::Entidad>),
     ConsultarSugerenciasInicio(usize, String),
@@ -779,6 +782,7 @@ struct Pestana {
     grupo: Option<u64>,
     audio: bool,
     silenciada: bool,
+    preview: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -956,6 +960,54 @@ fn silenciar_vista(vista: &WebView, silenciada: bool) -> bool {
         .webview()
         .cast::<ICoreWebView2_8>()
         .is_ok_and(|core| unsafe { core.SetIsMuted(silenciada).is_ok() })
+}
+
+// WebView2 only captures a view that has already rendered. Keep the result in
+// memory and discard oversized captures instead of writing screenshots to disk.
+fn capturar_pestana(vista: &WebView, proxy: &EventLoopProxy<Evento>, id: usize) {
+    use windows::Win32::System::Com::{STREAM_SEEK_SET, StructuredStorage::CreateStreamOnHGlobal};
+    let Ok(stream) = (unsafe { CreateStreamOnHGlobal(Default::default(), true) }) else {
+        return;
+    };
+    let lectura = stream.clone();
+    let proxy = proxy.clone();
+    let handler = CapturePreviewCompletedHandler::create(Box::new(move |resultado| {
+        let imagen = resultado.ok().and_then(|_| {
+            unsafe { lectura.Seek(0, STREAM_SEEK_SET, None).ok()? };
+            let mut bytes = Vec::new();
+            let mut bloque = [0u8; 16384];
+            loop {
+                let mut leidos = 0;
+                unsafe {
+                    lectura
+                        .Read(
+                            bloque.as_mut_ptr().cast(),
+                            bloque.len() as u32,
+                            Some(&mut leidos),
+                        )
+                        .ok()
+                        .ok()?
+                };
+                bytes.extend_from_slice(&bloque[..leidos as usize]);
+                if bytes.len() > 2 * 1024 * 1024 {
+                    return None;
+                }
+                if leidos < bloque.len() as u32 {
+                    break;
+                }
+            }
+            (!bytes.is_empty()).then(|| format!("data:image/png;base64,{}", STANDARD.encode(bytes)))
+        });
+        let _ = proxy.send_event(Evento::Preview(id, imagen));
+        Ok(())
+    }));
+    let _ = unsafe {
+        vista.webview().CapturePreview(
+            COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,
+            &stream,
+            &handler,
+        )
+    };
 }
 
 // Pide a WebView2 que reduzca memoria y suspenda la vista (debe estar oculta).
@@ -2635,6 +2687,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             id,
             audio: false,
             silenciada: silencios.get(id).is_some_and(|(u, s)| u == &url && *s),
+            preview: None,
             fijada: fijadas.get(id).is_some_and(|(u, f)| u == &url && *f),
             grupo: membresias
                 .get(id)
@@ -2668,6 +2721,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut barra_visible = true;
     let mut lateral_visible = false;
     let mut popup: Option<(WebView, &'static str)> = None;
+    let mut preview_hover: Option<(usize, f64)> = None;
     let mut privado_enlinea = false;
     let mut opciones_popup = String::from("[]");
     let mut consulta_popup = String::new();
@@ -2770,6 +2824,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Event::UserEvent(Evento::Audio(id, audio)) => {
                 if let Some(tab) = pestanas.iter_mut().find(|p| p.id == id) {
                     if tab.audio != audio { tab.audio = audio; ultimo_render_barra.clear(); }
+                }
+            }
+            Event::UserEvent(Evento::Preview(id, imagen)) => {
+                if let Some(tab) = pestanas.iter_mut().find(|p| p.id == id) {
+                    tab.preview = imagen;
+                    if tab.preview.is_some() && let Some((hover, x)) = preview_hover && hover == id {
+                        let _ = proxy.send_event(Evento::Barra(format!("tab:preview:show:{id}:{x}")));
+                    }
+                }
+                let mut memoria: usize = pestanas.iter().filter_map(|p| p.preview.as_ref()).map(String::len).sum();
+                for tab in pestanas.iter_mut().filter(|p| p.id != id) {
+                    if memoria <= 16 * 1024 * 1024 { break; }
+                    if let Some(imagen) = tab.preview.take() { memoria = memoria.saturating_sub(imagen.len()); }
                 }
             }
             Event::UserEvent(Evento::Nueva(u)) => {
@@ -3081,7 +3148,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     t.cargando = cargando;
                     if cargando && url_pestana(&t.url, &u, &token_fondo).is_some() {
                         t.favicon = None;
+                        t.preview = None;
                     }
+                    if !cargando && t.visible && let Some(vista) = &t.vista { capturar_pestana(vista, &proxy, id); }
                     if let Some(url) = url_pestana(&t.url, &u, &token_fondo) {
                         t.url = url;
                         guardar_sesion = true;
@@ -3186,7 +3255,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             Event::UserEvent(Evento::Barra(m)) => {
-                if !matches!(m.as_str(), "descargas:abrir" | "descargas:panel" | "ext:panel" | "popup:ready" | "tab:menu:ready")
+                if !matches!(m.as_str(), "descargas:abrir" | "descargas:panel" | "ext:panel" | "popup:ready" | "tab:menu:ready" | "tab:preview:hide")
                     && !m.starts_with("sug:")
                     && !m.starts_with("ext:toggle:") && !m.starts_with("descargas:mostrar:")
                     && !matches!(m.as_str(), "descargas:carpeta" | "descargas:predeterminada") {
@@ -3196,6 +3265,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let t = &pestanas[activa];
                 // SAFETY (GoBack, GoForward, Stop): mismo hilo que creó el WebView.
                 match m.as_str() {
+                    "tab:preview:hide" => {
+                        preview_hover = None;
+                        if popup.as_ref().is_some_and(|(_,tipo)| *tipo == "tab-preview") { popup = None; }
+                    }
+                    s if s.starts_with("tab:preview:show:") => {
+                        if let Some((id,x)) = s[17..].split_once(':').and_then(|(id,x)| Some((id.parse::<usize>().ok()?, x.parse::<f64>().ok()?)))
+                            && preview_hover.is_some_and(|(h,_)| h == id)
+                            && pestanas.iter().any(|p| p.id == id && p.preview.is_some()) {
+                            let p = proxy.clone();
+                            if let Ok(vista) = WebViewBuilder::new().with_environment(entorno.clone())
+                                .with_html(include_str!("menu-pestana.html")).with_bounds(menu_pestana_bounds(&window,x,7))
+                                .with_ipc_handler(move |msg| { let _ = p.send_event(Evento::Barra(msg.body().clone())); })
+                                .build_as_child(&window) { popup = Some((vista, "tab-preview")); }
+                        }
+                    }
+                    s if s.starts_with("tab:preview:") => {
+                        if let Some((id,x)) = s[12..].split_once(':').and_then(|(id,x)| Some((id.parse::<usize>().ok()?, x.parse::<f64>().ok()?)))
+                            && let Some(tab) = pestanas.iter().find(|p| p.id == id) {
+                            preview_hover = Some((id,x));
+                            if tab.preview.is_some() { let _ = proxy.send_event(Evento::Barra(format!("tab:preview:show:{id}:{x}"))); }
+                            else if tab.visible && let Some(vista) = &tab.vista { capturar_pestana(vista, &proxy, id); }
+                        }
+                    }
                     "tab:search" => {
                         if popup.as_ref().is_some_and(|(_,tipo)| *tipo == "tab-search") { popup = None; }
                         else {
@@ -3208,6 +3300,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                     "tab:menu:ready" => {
+                        if let Some((vista, "tab-preview")) = &popup
+                            && let Some((id,_)) = preview_hover
+                            && let Some(tab) = pestanas.iter().find(|p| p.id == id)
+                            && let Some(imagen) = &tab.preview {
+                            let _ = vista.evaluate_script(&format!("configurarVistaPrevia({},{},{},{})",
+                                cadena_js(&tab.titulo), cadena_js(&tab.url), cadena_js(imagen), tema == Tema::Claro));
+                        }
                         if let Some((vista, "tab-search")) = &popup {
                             let datos: Vec<_> = pestanas.iter().map(|p| (p.id, &p.titulo, &p.url)).collect();
                             if let Ok(json) = serde_json::to_string(&datos) {
@@ -4293,6 +4392,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 grupo: None,
                 audio: false,
                 silenciada: false,
+                preview: None,
             });
             siguiente += 1;
             activa = pestanas.len() - 1;
@@ -4300,7 +4400,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         let selected_migrated_tab = !abrir_multiples.is_empty();
         for url in abrir_multiples.drain(..) {
-            pestanas.push(Pestana { id:siguiente,vista:None,url,titulo:"Nueva pestaña".into(),favicon:None,cargando:false,visible:false,fallo:false,fijada:false,grupo:None,audio:false,silenciada:false });
+            pestanas.push(Pestana { id:siguiente,vista:None,url,titulo:"Nueva pestaña".into(),favicon:None,cargando:false,visible:false,fallo:false,fijada:false,grupo:None,audio:false,silenciada:false,preview:None });
             siguiente+=1;
             guardar_sesion=true;
         }
@@ -4333,6 +4433,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
         let destino_visible = (ventana_visible && pestanas[activa].vista.is_some()).then_some(pestanas[activa].id);
         if destino_visible != ultima_pestana_visible || redimension || cambiar_areas {
+          if destino_visible != ultima_pestana_visible
+              && let Some(id) = ultima_pestana_visible
+              && let Some(tab) = pestanas.iter().find(|p| p.id == id && p.visible && p.preview.is_none())
+              && let Some(vista) = &tab.vista { capturar_pestana(vista, &proxy, id); }
           let pagina_actual = areas(&window, panel_abierto).1;
           for (i, t) in pestanas.iter_mut().enumerate() {
             if let Some(v) = &t.vista {
@@ -4476,6 +4580,7 @@ mod tests {
             grupo: None,
             audio: false,
             silenciada: false,
+            preview: None,
         };
         let mut tabs = vec![
             crear(0, true),
@@ -4514,6 +4619,7 @@ mod tests {
             grupo: None,
             audio: false,
             silenciada: false,
+            preview: None,
         };
         let mut tabs = vec![
             crear(0, true),

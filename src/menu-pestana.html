@@ -5,6 +5,9 @@ input{box-sizing:border-box;width:100%;margin:5px 0;padding:7px;border:1px solid
 .search-result span{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .search-result small{color:inherit;opacity:.7;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .search-result[aria-selected=true]{background:#354155}body.light .search-result[aria-selected=true]{background:#dce3ee}
+#preview-image{display:block;width:100%;max-height:140px;object-fit:contain;border-radius:7px;background:#151b26}
+#preview-title,#preview-url{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:4px}
+#preview-url{opacity:.7;font-size:11px}
 </style><body><main id="menu"></main><script>
 function formularioGrupo(accion,datos={}){
  const menu=document.getElementById('menu');menu.replaceChildren();
@@ -30,6 +33,11 @@ function configurarBusqueda(datos,claro){
  input.oninput=render;
  input.onkeydown=e=>{if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();seleccion=Math.max(0,Math.min(filtradas.length-1,seleccion+(e.key==='ArrowDown'?1:-1)));marcar()}else if(e.key==='Enter'&&filtradas[seleccion]){e.preventDefault();window.ipc.postMessage('ver:'+filtradas[seleccion][0])}};
  render();input.focus();
+}
+function configurarVistaPrevia(titulo,url,imagen,claro){
+ document.body.classList.toggle('light',claro);const menu=document.getElementById('menu');menu.replaceChildren();
+ const img=document.createElement('img');img.id='preview-image';img.src=imagen;img.alt='Vista previa de la pestaña';
+ const t=document.createElement('div'),u=document.createElement('div');t.id='preview-title';u.id='preview-url';t.textContent=titulo;u.textContent=url;menu.append(img,t,u);
 }
 addEventListener('keydown',e=>{if(e.key==='Escape')window.ipc.postMessage('popup:close')});window.ipc.postMessage('tab:menu:ready');
 </script></body></html>
