@@ -44,7 +44,8 @@ use tao::{
 use wallpaper::{FONDOS_INICIO, FondoInicio, FondoPersonalizado, TipoMediaFondo};
 use webview2_com::{
     BrowserExtensionEnableCompletedHandler, BrowserExtensionRemoveCompletedHandler,
-    FaviconChangedEventHandler, GetFaviconCompletedHandler, Microsoft::Web::WebView2::Win32::*,
+    FaviconChangedEventHandler, GetFaviconCompletedHandler,
+    IsDocumentPlayingAudioChangedEventHandler, Microsoft::Web::WebView2::Win32::*,
     ProcessFailedEventHandler, ProfileAddBrowserExtensionCompletedHandler,
     ProfileGetBrowserExtensionsCompletedHandler, TrySuspendCompletedHandler,
     WebResourceRequestedEventHandler, take_pwstr,
@@ -100,6 +101,10 @@ svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
 .t .tab-title{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;text-align:left;font-size:12px}
 .t .tab-close{min-width:24px;width:24px;height:24px;border-radius:7px}
 .t .tab-close svg{width:14px;height:14px}
+.t .tab-audio{min-width:23px;width:23px;height:23px;padding:2px;color:var(--accent)}
+.t .tab-audio[hidden]{display:none}
+.t.fijada .tab-audio{position:absolute;right:0;bottom:0;width:14px;height:14px;min-width:14px;background:var(--tab-active)}
+.t.fijada{position:relative}
 #newtab{min-width:31px;width:31px;height:31px;border-radius:9px;color:var(--control-text)}
 #drag-space{height:100%;min-width:4px;flex:1;cursor:default}
 #window-controls{display:flex;align-items:center;height:42px;flex:0 0 auto}
@@ -207,12 +212,13 @@ function pintar(tabs,activa,dir,marcado,carga){
  const fijadasAnterior=lista.querySelectorAll('.fijada').length;
  const ordenAnterior=[...lista.children].map(d=>d.dataset.id).join(',');
  const existentes=new Map([...lista.children].map(d=>[Number(d.dataset.id),d])),ids=new Set();
- const nodos=tabs.map(([id,t,favicon,fijada,grupo])=>{
+ const nodos=tabs.map(([id,t,favicon,fijada,grupo,audio,silenciada])=>{
   let d=existentes.get(id);
   if(!d){
    d=document.createElement('div');d.dataset.id=id;d.setAttribute('role','tab');d.tabIndex=0;
    const s=document.createElement('span');s.className='tab-title';
-   d.append(iconoPagina(favicon),s,botonIcono('cerrar:'+id,'Cerrar pestaña',icons.close,'tab-close'));
+   const sonido=botonIcono('tab:mute:'+id,'Silenciar pestaña','<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3zM15 8a5 5 0 0 1 0 8m2-11a9 9 0 0 1 0 14"/></svg>','tab-audio');
+   d.append(iconoPagina(favicon),s,sonido,botonIcono('cerrar:'+id,'Cerrar pestaña',icons.close,'tab-close'));
    d.onclick=()=>{if(Date.now()<evitarClickHasta)return;send('ver:'+id)};
    d.oncontextmenu=e=>{e.preventDefault();send('tab:context:'+id+':'+e.clientX)};
    d.onkeydown=e=>{if(e.target!==d)return;if(e.key==='Enter'||e.key===' '){e.preventDefault();send('ver:'+id)}else if(e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10')){e.preventDefault();send('tab:context:'+id+':'+d.getBoundingClientRect().left)}};
@@ -228,6 +234,9 @@ function pintar(tabs,activa,dir,marcado,carga){
    etiqueta.oncontextmenu=e=>{e.preventDefault();e.stopPropagation();send('tab:group:menu:'+grupo.id+':'+e.clientX)};
   }else if(etiqueta)etiqueta.remove();
   if(grupo)d.style.setProperty('--group-color',grupo.color);else d.style.removeProperty('--group-color');
+  const sonido=d.querySelector('.tab-audio');sonido.hidden=!audio&&!silenciada;
+  sonido.title=silenciada?'Activar sonido':'Silenciar pestaña';sonido.setAttribute('aria-label',sonido.title);
+  sonido.style.opacity=silenciada?'0.65':'1';
   const elegida=String(id===activa);if(d.getAttribute('aria-selected')!==elegida)d.setAttribute('aria-selected',elegida);
   if(d.title!==t)d.title=t;
   const titulo=d.querySelector('.tab-title');if(titulo.textContent!==t)titulo.textContent=t;
@@ -592,6 +601,7 @@ enum Evento {
     Barra(String),
     Atajo(usize, String),
     Media(usize, bool),
+    Audio(usize, bool),
     SugerenciasBusqueda(String, Vec<String>),
     EntidadBusqueda(String, Option<sugerencias::Entidad>),
     ConsultarSugerenciasInicio(usize, String),
@@ -763,6 +773,8 @@ struct Pestana {
     fallo: bool,
     fijada: bool,
     grupo: Option<u64>,
+    audio: bool,
+    silenciada: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -914,6 +926,32 @@ fn registrar_favicon(vista: &WebView, proxy: &EventLoopProxy<Evento>, id: usize)
         return;
     }
     enviar_favicon(&webview, proxy, id);
+}
+
+fn registrar_audio(vista: &WebView, proxy: &EventLoopProxy<Evento>, id: usize) {
+    let Ok(core) = vista.webview().cast::<ICoreWebView2_8>() else {
+        return;
+    };
+    let proxy = proxy.clone();
+    let handler = IsDocumentPlayingAudioChangedEventHandler::create(Box::new(move |sender, _| {
+        if let Some(sender) = sender
+            && let Ok(core) = sender.cast::<ICoreWebView2_8>()
+        {
+            let mut audio = Default::default();
+            if unsafe { core.IsDocumentPlayingAudio(&mut audio).is_ok() } {
+                let _ = proxy.send_event(Evento::Audio(id, audio.as_bool()));
+            }
+        }
+        Ok(())
+    }));
+    let _ = unsafe { core.add_IsDocumentPlayingAudioChanged(&handler, &mut 0) };
+}
+
+fn silenciar_vista(vista: &WebView, silenciada: bool) -> bool {
+    vista
+        .webview()
+        .cast::<ICoreWebView2_8>()
+        .is_ok_and(|core| unsafe { core.SetIsMuted(silenciada).is_ok() })
 }
 
 // Pide a WebView2 que reduzca memoria y suspenda la vista (debe estar oculta).
@@ -1429,6 +1467,7 @@ fn crear_vista(
         eprintln!("No se pudo configurar el guardado de contraseñas: {error}");
     }
     registrar_favicon(&vista, proxy, id);
+    registrar_audio(&vista, proxy, id);
     registrar_recuperacion(&vista, proxy, id);
     downloads::registrar(&vista, proxy);
     // Primero el bloqueador y después la carga, para filtrar desde el inicio.
@@ -1507,6 +1546,9 @@ fn asegurar_vista(
     ) {
         Ok(vista) => {
             let t = &mut pestanas[i];
+            if t.silenciada {
+                let _ = silenciar_vista(&vista, true);
+            }
             t.vista = Some(vista);
             t.visible = true;
             t.cargando = false;
@@ -2304,6 +2346,10 @@ fn guardar_estado_sesion(pestanas: &[Pestana]) {
         if let Ok(json) = serde_json::to_vec(&grupos) {
             let _ = fs::write(carpeta().join("pestanas-grupos.json"), json);
         }
+        let silencios: Vec<_> = pestanas.iter().map(|p| (&p.url, p.silenciada)).collect();
+        if let Ok(json) = serde_json::to_vec(&silencios) {
+            let _ = fs::write(carpeta().join("silencios.json"), json);
+        }
     }
 }
 
@@ -2569,12 +2615,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default()
     };
+    let silencios: Vec<(String, bool)> = if privado() {
+        Vec::new()
+    } else {
+        fs::read(carpeta().join("silencios.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
+    };
     // Las pestañas restauradas se crean sin WebView; solo la activa se carga al arrancar.
     let mut pestanas: Vec<Pestana> = sesion
         .into_iter()
         .enumerate()
         .map(|(id, (url, titulo))| Pestana {
             id,
+            audio: false,
+            silenciada: silencios.get(id).is_some_and(|(u, s)| u == &url && *s),
             fijada: fijadas.get(id).is_some_and(|(u, f)| u == &url && *f),
             grupo: membresias
                 .get(id)
@@ -2706,6 +2762,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             Event::UserEvent(Evento::Media(id, playing)) => {
                 if playing { media_activa.insert(id); } else { media_activa.remove(&id); }
+            }
+            Event::UserEvent(Evento::Audio(id, audio)) => {
+                if let Some(tab) = pestanas.iter_mut().find(|p| p.id == id) {
+                    if tab.audio != audio { tab.audio = audio; ultimo_render_barra.clear(); }
+                }
             }
             Event::UserEvent(Evento::Nueva(u)) => {
                 abrir = Some(u);
@@ -3146,6 +3207,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             menu_pestana_opciones.push(("Nueva pestaña".into(), "nueva".into()));
                             menu_pestana_opciones.push(("Duplicar pestaña".into(), format!("tab:duplicate:{id}")));
                             menu_pestana_opciones.push(("Recargar pestaña".into(), format!("tab:reload:{id}")));
+                            menu_pestana_opciones.push(((if tab.silenciada { "Activar sonido" } else { "Silenciar pestaña" }).into(), format!("tab:mute:{id}")));
                             if !tab.fijada {
                                 menu_pestana_opciones.push(("Nuevo grupo…".into(), format!("form:tab:group:create:{id}:")));
                                 for grupo in &grupos {
@@ -3188,6 +3250,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         if let Some(i) = id.and_then(|id| pestanas.iter().position(|p| p.id == id)) {
                             cerrar_lote = candidatas_cierre(&pestanas, i, otras);
                             if otras { activa = i; }
+                        }
+                    }
+                    s if s.starts_with("tab:mute:") => {
+                        if let Ok(id) = s[9..].parse::<usize>()
+                            && let Some(tab) = pestanas.iter_mut().find(|p| p.id == id)
+                            && let Some(vista) = &tab.vista
+                            && silenciar_vista(vista, !tab.silenciada) {
+                            tab.silenciada = !tab.silenciada;
+                            guardar_sesion = true;
+                            ultimo_render_barra.clear();
                         }
                     }
                     s if s.starts_with("tab:pin:") => {
@@ -4196,6 +4268,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 fallo: false,
                 fijada: false,
                 grupo: None,
+                audio: false,
+                silenciada: false,
             });
             siguiente += 1;
             activa = pestanas.len() - 1;
@@ -4203,7 +4277,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         let selected_migrated_tab = !abrir_multiples.is_empty();
         for url in abrir_multiples.drain(..) {
-            pestanas.push(Pestana { id:siguiente,vista:None,url,titulo:"Nueva pestaña".into(),favicon:None,cargando:false,visible:false,fallo:false,fijada:false,grupo:None });
+            pestanas.push(Pestana { id:siguiente,vista:None,url,titulo:"Nueva pestaña".into(),favicon:None,cargando:false,visible:false,fallo:false,fijada:false,grupo:None,audio:false,silenciada:false });
             siguiente+=1;
             guardar_sesion=true;
         }
@@ -4299,11 +4373,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .iter()
                 .map(|t| {
                     format!(
-                        "[{},{},{},{},{}]",
+                        "[{},{},{},{},{},{},{}]",
                         t.id,
                         cadena_js(&t.titulo),
                         cadena_js(t.favicon.as_deref().unwrap_or("")), t.fijada,
-                        serde_json::to_string(&grupos.iter().find(|g| Some(g.id) == t.grupo)).unwrap_or_else(|_| "null".into())
+                        serde_json::to_string(&grupos.iter().find(|g| Some(g.id) == t.grupo)).unwrap_or_else(|_| "null".into()), t.audio, t.silenciada
                     )
                 })
                 .collect();
@@ -4377,6 +4451,8 @@ mod tests {
             fallo: false,
             fijada,
             grupo: None,
+            audio: false,
+            silenciada: false,
         };
         let mut tabs = vec![
             crear(0, true),
@@ -4413,6 +4489,8 @@ mod tests {
             fallo: false,
             fijada,
             grupo: None,
+            audio: false,
+            silenciada: false,
         };
         let mut tabs = vec![
             crear(0, true),
@@ -4813,7 +4891,7 @@ mod tests {
         assert!(BARRA.contains("function iconoPagina(favicon)"));
         assert!(BARRA.contains("favicon.startsWith('data:image/png;base64,')"));
         assert!(BARRA.contains("image.onerror=()=>image.replaceWith(fallback)"));
-        assert!(BARRA.contains("([id,t,favicon,fijada,grupo])"));
+        assert!(BARRA.contains("([id,t,favicon,fijada,grupo,audio,silenciada])"));
         assert!(BARRA.contains("overflow-x:auto"));
     }
 
