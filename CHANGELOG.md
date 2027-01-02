@@ -1,5 +1,9 @@
 # Notas de versión
 
+## 0.1.10
+
+- El instalador de Inno Setup utiliza Mazatl como carpeta predeterminada del menú Inicio.
+
 ## 0.1.9
 
 - Corregida la comprobación de actualizaciones después de renombrar el repositorio a Mazatl. El navegador consulta el repositorio actual y acepta los enlaces de descarga que GitHub publica para esa ruta.

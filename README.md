@@ -26,13 +26,13 @@
 
 ## Descargar
 
-Mazatl **0.1.9** presenta la marca en la aplicación y corrige la comprobación de actualizaciones desde GitHub Releases.
+Mazatl **0.1.10** presenta la marca también en la carpeta del menú Inicio y corrige la comprobación de actualizaciones desde GitHub Releases.
 
 | Paquete | Uso |
 | --- | --- |
-| `Navegador-Setup-0.1.9.exe` | Instalación recomendada con Inno Setup |
-| `Navegador-WiX-Setup-0.1.9.exe` | Instalador alternativo con WiX |
-| `Navegador-0.1.9.msi` | Paquete MSI para instalación directa |
+| `Navegador-Setup-0.1.10.exe` | Instalación recomendada con Inno Setup |
+| `Navegador-WiX-Setup-0.1.10.exe` | Instalador alternativo con WiX |
+| `Navegador-0.1.10.msi` | Paquete MSI para instalación directa |
 
 Los archivos `.sha256` se publican junto a los instaladores. WebView2 Runtime es necesario para ejecutar la aplicación.
 

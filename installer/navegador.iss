@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "0.1.9"
+  #define AppVersion "0.1.10"
 #endif
 
 [Setup]
@@ -11,7 +11,7 @@ AppPublisherURL=https://github.com/Sinhuetl26/navegador
 AppSupportURL=https://github.com/Sinhuetl26/navegador/issues
 AppUpdatesURL=https://github.com/Sinhuetl26/navegador/releases
 DefaultDirName={autopf}\Navegador
-DefaultGroupName=Navegador
+DefaultGroupName=Mazatl
 UninstallDisplayIcon={app}\navegador.exe
 SetupIconFile=..\assets\navegador.ico
 LicenseFile=..\LICENSE
