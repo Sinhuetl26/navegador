@@ -6,7 +6,7 @@ fn cliente() -> Option<&'static reqwest::blocking::Client> {
     CLIENTE
         .get_or_init(|| {
             reqwest::blocking::Client::builder()
-                .user_agent("Navegador/0.1.5 (desktop browser suggestions)")
+                .user_agent(concat!("Navegador/", env!("CARGO_PKG_VERSION"), " (desktop browser suggestions)"))
                 .timeout(Duration::from_secs(4))
                 .build()
                 .ok()
