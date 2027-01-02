@@ -8,7 +8,7 @@
   </p>
   <p>
     <a href="https://github.com/Sinhuetl26/Mazatl/actions/workflows/ci.yml"><img src="https://github.com/Sinhuetl26/Mazatl/actions/workflows/ci.yml/badge.svg" alt="Pruebas de Windows"></a>
-    <a href="https://github.com/Sinhuetl26/Mazatl/releases/latest"><img src="https://img.shields.io/github/v/release/Sinhuetl26/navegador?label=Release" alt="Última versión"></a>
+    <a href="https://github.com/Sinhuetl26/Mazatl/releases/latest"><img src="https://img.shields.io/github/v/release/Sinhuetl26/Mazatl?label=Release" alt="Última versión"></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/licencia-GPL--3.0--or--later-83b7ff" alt="GPL 3.0 o posterior"></a>
   </p>
 </div>
