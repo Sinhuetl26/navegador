@@ -10,6 +10,12 @@
 
 La restauración recupera direcciones y preferencias de pestañas. Los formularios y el estado interno de las páginas dependen del sitio y pueden perderse. El modo privado no guarda la instantánea.
 
+## Escenarios locales
+
+Ejecuta `tests/servidor-navegacion.ps1` y abre `http://127.0.0.1:18765/escenarios`. El panel reúne dos páginas de sesión, una ventana emergente, una descarga de 1 MiB y dos videos locales. Abre las páginas, fija y agrupa pestañas, reinicia y comprueba la pestaña activa. Inicia ambos videos y cambia de pestaña para observar la reproducción.
+
+`tests/probar-escenarios-locales.ps1` inicia un servidor temporal, comprueba las respuestas y el tamaño de la descarga, y lo cierra. Esta prueba verifica los recursos de prueba. La ventana emergente, la reproducción y la restauración dentro del navegador requieren comprobación visual.
+
 ## Comparación reproducible
 
 En Windows, usa perfiles de prueba separados y las mismas páginas, resolución y estado de reproducción. Cierra otras instancias de cada navegador. Espera 15 segundos después de cargar y registra cinco corridas de 60 segundos por escenario. Repite con una pestaña, diez pestañas, diez pestañas tras un minuto de inactividad y dos videos reproduciéndose.

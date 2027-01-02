@@ -39,6 +39,13 @@ try {
                 '/media' {
                     $datos = [IO.File]::ReadAllBytes((Join-Path $PSScriptRoot 'media-local.html'))
                 }
+                '/escenarios' {
+                    $datos = [IO.File]::ReadAllBytes((Join-Path $PSScriptRoot 'escenarios-locales.html'))
+                }
+                { $_ -in '/sesion/a', '/sesion/b' } {
+                    $nombre = if ($ruta -eq '/sesion/a') { 'A' } else { 'B' }
+                    $datos = [Text.Encoding]::UTF8.GetBytes("<!doctype html><meta charset=utf-8><title>Sesión $nombre</title><h1>Pestaña $nombre</h1><a href=/escenarios>Volver a escenarios</a>")
+                }
                 default {
                     $datos = [System.Text.Encoding]::UTF8.GetBytes('<!doctype html><meta charset="utf-8"><link rel="icon" href="/icon.svg"><title>Prueba local</title><h1>Prueba local</h1><a href="/archivo">Descargar archivo de prueba</a>')
                 }
