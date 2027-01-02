@@ -1,0 +1,20 @@
+<!doctype html><html lang="es"><meta charset="utf-8"><style>
+:root{color-scheme:dark;font:13px 'Segoe UI',sans-serif;color:#edf3ff;background:#202735}
+body{margin:0;padding:5px;display:flex;align-items:center;gap:5px;height:36px}
+body.light{color-scheme:light;background:#f4f6fa;color:#172033}
+input{min-width:0;flex:1;height:30px;border:1px solid #718098;border-radius:7px;background:transparent;color:inherit;padding:0 8px;font:inherit}
+button{width:29px;height:29px;border:0;border-radius:6px;background:transparent;color:inherit;cursor:pointer;font:inherit}
+button:hover{background:#71809855}#count{white-space:nowrap;font-size:11px;opacity:.8}
+</style><body><input id="query" placeholder="Buscar en la página" aria-label="Buscar en la página"><span id="count" aria-live="polite"></span><button id="prev" title="Anterior">↑</button><button id="next" title="Siguiente">↓</button><button id="close" title="Cerrar">×</button>
+<script>
+const q=document.getElementById('query'),send=m=>window.ipc.postMessage(m);let timer;
+function buscar(){clearTimeout(timer);send('find:query:'+JSON.stringify(q.value))}
+q.oninput=()=>{clearTimeout(timer);timer=setTimeout(buscar,100)};
+document.getElementById('prev').onclick=()=>send('find:prev');
+document.getElementById('next').onclick=()=>send('find:next');
+document.getElementById('close').onclick=()=>send('find:close');
+addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();send('find:close')}else if(e.key==='Enter'){e.preventDefault();buscar();send(e.shiftKey?'find:prev':'find:next')}});
+function actualizarConteo(actual,total){document.getElementById('count').textContent=total?actual+' de '+total:q.value?'Sin resultados':''}
+function iniciarBusqueda(claro){document.body.classList.toggle('light',claro);q.focus();q.select()}
+send('find:ready');
+</script></body></html>
