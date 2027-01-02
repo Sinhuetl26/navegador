@@ -241,7 +241,7 @@ function pintar(tabs,activa,dir,marcado,carga){
   sonido.title=silenciada?'Activar sonido':'Silenciar pestaña';sonido.setAttribute('aria-label',sonido.title);
   sonido.style.opacity=silenciada?'0.65':'1';
   const elegida=String(id===activa);if(d.getAttribute('aria-selected')!==elegida)d.setAttribute('aria-selected',elegida);
-  if(d.title!==t)d.title=t;
+  if(d.getAttribute('aria-label')!==t)d.setAttribute('aria-label',t);
   const titulo=d.querySelector('.tab-title');if(titulo.textContent!==t)titulo.textContent=t;
   ids.add(id);return d
  });
@@ -1330,6 +1330,22 @@ fn popup_bounds(window: &Window) -> Rect {
         )
         .into(),
         size: PhysicalSize::new(width, height).into(),
+    }
+}
+
+fn vista_previa_bounds(window: &Window, x: f64) -> Rect {
+    let total = window.inner_size();
+    let escala = window.scale_factor();
+    let ancho = ((240.0 * escala) as u32).min(total.width);
+    let arriba = ((42.0 * escala) as u32).min(total.height);
+    let alto = ((174.0 * escala) as u32).min(total.height.saturating_sub(arriba));
+    Rect {
+        position: PhysicalPosition::new(
+            ((x.max(0.0) * escala) as u32).min(total.width.saturating_sub(ancho)) as i32,
+            arriba as i32,
+        )
+        .into(),
+        size: PhysicalSize::new(ancho, alto).into(),
     }
 }
 
@@ -3412,7 +3428,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             && pestanas.iter().any(|p| p.id == id && p.preview.is_some()) {
                             let p = proxy.clone();
                             if let Ok(vista) = WebViewBuilder::new().with_environment(entorno.clone())
-                                .with_html(include_str!("menu-pestana.html")).with_bounds(menu_pestana_bounds(&window,x,7))
+                                .with_html(include_str!("menu-pestana.html")).with_bounds(vista_previa_bounds(&window,x))
                                 .with_ipc_handler(move |msg| { let _ = p.send_event(Evento::Barra(msg.body().clone())); })
                                 .build_as_child(&window) { popup = Some((vista, "tab-preview")); }
                         }
@@ -4467,7 +4483,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         ajustar_pestana(t, b);
                     }
                     if let Some((vista, tipo)) = &popup && *tipo != "sugerencias" {
-                        let _ = vista.set_bounds(if *tipo == "find" { buscar_bounds(&window) } else { popup_bounds(&window) });
+                        let _ = vista.set_bounds(match *tipo {
+                            "find" => buscar_bounds(&window),
+                            "tab-preview" => vista_previa_bounds(&window, preview_hover.map_or(0.0, |(_,x)| x)),
+                            _ => popup_bounds(&window),
+                        });
                     }
                     let _ = barra.evaluate_script("if(document.activeElement===url && consultaActual)mostrarOpciones(consultaActual)");
                 }
