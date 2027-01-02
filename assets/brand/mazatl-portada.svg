@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 300" role="img" aria-labelledby="title desc">
+  <title id="title">Mazatl</title>
+  <desc id="desc">Navegador de escritorio para Windows. Una web ligera, a tu manera.</desc>
+  <defs>
+    <linearGradient id="bg" x2="1" y2="1">
+      <stop stop-color="#171e29"/>
+      <stop offset="1" stop-color="#303c50"/>
+    </linearGradient>
+    <linearGradient id="accent" x2="1" y2="1">
+      <stop stop-color="#b9d8ff"/>
+      <stop offset="1" stop-color="#78aaff"/>
+    </linearGradient>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M24 0H0V24" fill="none" stroke="#83b7ff" stroke-opacity=".08"/>
+    </pattern>
+  </defs>
+  <rect width="960" height="300" rx="22" fill="url(#bg)"/>
+  <rect x="565" width="395" height="300" rx="22" fill="url(#grid)"/>
+  <g fill="none" stroke="#83b7ff" stroke-opacity=".17">
+    <circle cx="764" cy="150" r="88"/>
+    <circle cx="764" cy="150" r="116"/>
+    <circle cx="764" cy="150" r="145"/>
+  </g>
+  <g transform="translate(661 47) scale(3.22)">
+    <rect width="64" height="64" rx="16" fill="#252e3d" stroke="#526581" stroke-width=".5"/>
+    <path d="M13 13 19 27 28 33 32 43 36 33 45 27 51 13 44 21 39 22 35 30 32 33 29 30 25 22 20 21Z" fill="url(#accent)"/>
+    <path d="m13 13 4 10-6-4-3-7m11 15 9 6 4 10 4-10 9-6m6-14-4 10 6-4 3-7" fill="none" stroke="#83b7ff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="m27 38 5 13 5-13-5 5Z" fill="#c7d0df"/>
+    <path d="M15 29 25 32 29 39 20 36ZM49 29 39 32 35 39 44 36Z" fill="#83b7ff"/>
+    <path d="M26 36 30 39 26 38ZM38 36 34 39 38 38Z" fill="#252e3d"/>
+  </g>
+  <g font-family="Segoe UI, Arial, sans-serif">
+    <text x="46" y="69" font-size="14" letter-spacing="3" font-weight="600" fill="#83b7ff">NAVEGADOR DE ESCRITORIO</text>
+    <text x="42" y="147" font-size="70" font-weight="700" letter-spacing="-3" fill="#edf3ff">Mazatl</text>
+    <text x="46" y="190" font-size="25" fill="#c7d0df">Una web ligera, a tu manera.</text>
+    <text x="46" y="233" font-size="15" fill="#a1aec1">Windows · Rust · WebView2 · Código abierto</text>
+  </g>
+</svg>

@@ -10,10 +10,10 @@ fn main() {
     resource
         .set_icon("assets/navegador.ico")
         .set("CompanyName", "Sinhuetl26")
-        .set("FileDescription", "Navegador web para Windows")
+        .set("FileDescription", "Mazatl, navegador web para Windows")
         .set("InternalName", "navegador")
         .set("OriginalFilename", "navegador.exe")
-        .set("ProductName", "Navegador")
+        .set("ProductName", "Mazatl")
         .set("FileVersion", &version)
         .set("ProductVersion", &version);
     resource

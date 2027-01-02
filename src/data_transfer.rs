@@ -103,7 +103,7 @@ pub fn import_backup(path: &Path) -> Result<Backup, String> {
     let bytes = fs::read(path)
         .map_err(|error| format!("No se pudo abrir la copia de seguridad: {error}"))?;
     let backup: Backup = serde_json::from_slice(&bytes)
-        .map_err(|error| format!("El archivo no es una copia de Navegador válida: {error}"))?;
+        .map_err(|error| format!("El archivo no es una copia de Mazatl válida: {error}"))?;
     if backup.format != BACKUP_FORMAT || backup.version != BACKUP_VERSION {
         return Err("El formato de esta copia no es compatible.".into());
     }

@@ -1,14 +1,25 @@
-# Identidad visual de Navegador
+# Identidad de Mazatl
 
-Navegador utiliza una identidad sobria de escritorio con superficies azul grisáceo, acentos azules y bordes suaves. La interfaz prioriza la lectura de títulos, direcciones y controles de pestañas.
+Mazatl toma su nombre de *mazatl*, venado en náhuatl. La marca busca expresar movimiento, atención y una navegación que cada persona pueda adaptar a su espacio.
 
-## Recursos
+## Filosofía
 
-- [Símbolo](../assets/brand/navegador-mark.svg) para documentación y piezas gráficas.
-- [Portada](../assets/brand/portada.svg) para la presentación del repositorio.
-- [Icono de Windows](../assets/navegador.ico) utilizado por el ejecutable y los instaladores.
+**Una web ligera, a tu manera.**
 
-El símbolo conserva el círculo y los trazos de navegación de la barra del navegador. Mantén su proporción y deja espacio alrededor al colocarlo junto a texto.
+- **Fluidez** — medir los tiempos de respuesta y el consumo de recursos.
+- **Control** — mantener accesibles los controles de navegación y los datos del perfil.
+- **Personalización** — permitir que la interfaz se adapte a cada persona.
+- **Claridad** — explicar las capacidades y límites de WebView2.
+
+## Símbolo y recursos
+
+El símbolo combina las astas y el rostro de un venado en una figura angular. Conserva espacio libre alrededor del símbolo y evita estirarlo.
+
+- [Símbolo vectorial](../assets/brand/mazatl-mark.svg)
+- [Portada del repositorio](../assets/brand/mazatl-portada.svg)
+- [Icono de Windows](../assets/navegador.ico)
+
+El script `scripts/generar-icono-mazatl.ps1` genera el ICO en tamaños de 16 a 256 píxeles. Se conserva el nombre del archivo para que las rutas de compilación existentes sigan funcionando.
 
 ## Colores
 
@@ -16,9 +27,15 @@ El símbolo conserva el círculo y los trazos de navegación de la barra del nav
 | --- | --- |
 | Superficie principal | `#202531` |
 | Pestaña activa | `#343d4d` |
-| Fondo de navegación | `#272e3b` |
+| Navegación | `#272e3b` |
 | Acento | `#83b7ff` |
 | Texto principal | `#edf3ff` |
 | Texto secundario | `#a1aec1` |
 
-Los colores de la portada siguen la paleta de la interfaz oscura. La aplicación también admite tema claro y colores configurables por perfil. Usa Segoe UI o una fuente sans serif del sistema para materiales de Windows.
+La marca usa Segoe UI o una fuente sans serif del sistema. La interfaz admite temas claros y colores personalizados por perfil.
+
+## Transición desde Navegador
+
+Mazatl es el nombre visible del producto. El paquete de Cargo, el ejecutable, las rutas de perfiles, el identificador del instalador y los nombres de archivos de release conservan sus identificadores anteriores para mantener la continuidad de instalación y actualización. La dirección actual del repositorio también se conserva.
+
+Los recursos `navegador-mark.svg` y `portada.svg` documentan la identidad anterior.

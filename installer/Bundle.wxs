@@ -3,7 +3,7 @@
      xmlns:bal="http://wixtoolset.org/schemas/v4/wxs/bal"
      xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
   <Bundle
-    Name="Navegador"
+    Name="Mazatl"
     Manufacturer="Sinhuetl26"
     Version="$(var.AppVersion)"
     UpgradeCode="{68F3D296-1CA7-4FA7-8CD3-533DC305F6A2}">

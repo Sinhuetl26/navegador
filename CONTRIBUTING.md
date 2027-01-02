@@ -1,4 +1,4 @@
-# Contribuir a Navegador
+# Contribuir a Mazatl
 
 ## Preparar el entorno
 

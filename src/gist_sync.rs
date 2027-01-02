@@ -40,7 +40,7 @@ struct GistFileRead {
 pub fn create(token: &str, data: &SyncData) -> Result<String, String> {
     let content = serde_json::to_string(data).map_err(|e| e.to_string())?;
     let body = CreateGist {
-        description: "Sincronización privada de Navegador",
+        description: "Sincronización privada de Mazatl",
         public: false,
         files: [(FILE_NAME, GistFile { content: &content })]
             .into_iter()
@@ -66,7 +66,7 @@ pub fn create(token: &str, data: &SyncData) -> Result<String, String> {
 pub fn upload(token: &str, id: &str, data: &SyncData) -> Result<(), String> {
     let content = serde_json::to_string(data).map_err(|e| e.to_string())?;
     let body = CreateGist {
-        description: "Sincronización privada de Navegador",
+        description: "Sincronización privada de Mazatl",
         public: false,
         files: [(FILE_NAME, GistFile { content: &content })]
             .into_iter()
@@ -99,7 +99,7 @@ pub fn download(token: &str, id: &str) -> Result<SyncData, String> {
     let file = gist
         .files
         .get(FILE_NAME)
-        .ok_or("El Gist no contiene los datos de Navegador.")?;
+        .ok_or("El Gist no contiene los datos de Mazatl.")?;
     if file.truncated == Some(true) {
         let url = file
             .raw_url

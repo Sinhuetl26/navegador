@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package
-    Name="Navegador"
+    Name="Mazatl"
     Manufacturer="Sinhuetl26"
     Version="$(var.AppVersion)"
     UpgradeCode="{30DF56B6-98DF-4B63-BA15-A3CE04EF8501}"
@@ -17,7 +17,7 @@
         </Component>
       </Directory>
     </StandardDirectory>
-    <Feature Id="MainFeature" Title="Navegador" Level="1">
+    <Feature Id="MainFeature" Title="Mazatl" Level="1">
       <ComponentRef Id="NavegadorExe" />
     </Feature>
   </Package>

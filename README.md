@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="assets/brand/portada.svg" alt="Navegador, navegador de escritorio para Windows" width="900">
+  <img src="assets/brand/mazatl-portada.svg" alt="Mazatl, navegador de escritorio para Windows" width="900">
   <p>
     <a href="https://github.com/Sinhuetl26/navegador/releases/latest"><strong>Descargar para Windows</strong></a>
     · <a href="docs/guia-funciones.md">Guía de funciones</a>
@@ -13,17 +13,26 @@
   </p>
 </div>
 
-Navegador es un navegador de escritorio para Windows desarrollado en Rust sobre Microsoft Edge WebView2. Su objetivo es ofrecer una experiencia personalizable y ligera para la navegación cotidiana.
+**Mazatl** es un navegador de escritorio para Windows desarrollado en Rust sobre Microsoft Edge WebView2. Su nombre se inspira en *mazatl*, palabra náhuatl para venado. El símbolo representa la agilidad y la atención con que queremos diseñar la navegación.
+
+## Filosofía
+
+**Una web ligera, a tu manera.** Mazatl busca que cada interacción se sienta rápida, clara y personal.
+
+- **Fluidez** — cuidar la respuesta de las pestañas y medir el consumo de recursos.
+- **Control** — ofrecer herramientas visibles para organizar la navegación y los datos del perfil.
+- **Personalización** — adaptar la barra, los colores y la página de nueva pestaña a cada persona.
+- **Claridad** — comunicar las capacidades y los límites de WebView2 con transparencia.
 
 ## Descargar
 
-La versión estable publicada es **0.1.6**. En [GitHub Releases](https://github.com/Sinhuetl26/navegador/releases/latest) encontrarás estos paquetes
+La versión **0.1.7** presenta la marca Mazatl. Los instaladores conservan sus nombres de paquete para que la actualización desde Navegador 0.1.6 continúe usando el canal existente. Descarga desde [GitHub Releases](https://github.com/Sinhuetl26/navegador/releases/latest).
 
 | Paquete | Uso |
 | --- | --- |
-| `Navegador-Setup-0.1.6.exe` | Instalación recomendada con Inno Setup |
-| `Navegador-WiX-Setup-0.1.6.exe` | Instalador alternativo con WiX |
-| `Navegador-0.1.6.msi` | Paquete MSI para instalación directa |
+| `Navegador-Setup-0.1.7.exe` | Instalación recomendada con Inno Setup |
+| `Navegador-WiX-Setup-0.1.7.exe` | Instalador alternativo con WiX |
+| `Navegador-0.1.7.msi` | Paquete MSI para instalación directa |
 
 Los archivos `.sha256` se publican junto a los instaladores. WebView2 Runtime es necesario para ejecutar la aplicación.
 
@@ -60,7 +69,7 @@ La integración continua ejecuta las pruebas y compila en Windows. La publicaci�
 | Documento | Contenido |
 | --- | --- |
 | [Guía de funciones](docs/guia-funciones.md) | Uso, personalización y límites actuales |
-| [Identidad visual](docs/identidad.md) | Símbolo, colores y recursos del proyecto |
+| [Identidad visual](docs/identidad.md) | Símbolo de Mazatl, colores y recursos del proyecto |
 | [Validación y rendimiento](docs/validacion-y-rendimiento.md) | Procedimientos de prueba y medición |
 | [Prioridad 1](docs/prioridad-1.md) · [2](docs/prioridad-2.md) · [3](docs/prioridad-3.md) | Avances y validaciones pendientes |
 | [Privacidad](docs/PRIVACIDAD.md) | Datos locales y conexiones de la aplicación |

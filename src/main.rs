@@ -137,7 +137,7 @@ svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
 <div id="chrome">
  <div id="tabs">
   <button id="brand" class="brand" title="Menú principal" aria-label="Menú principal" aria-controls="browser-sidebar" aria-expanded="false">
-   <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M4.5 8h8l4 7-4.5 5M19.5 8l-7 4-8-1"/></svg><strong>Navegador</strong>
+   <svg viewBox="0 0 64 64" aria-hidden="true"><path d="M13 13 19 27 28 33 32 43 36 33 45 27 51 13 44 21 39 22 35 30 32 33 29 30 25 22 20 21Z" fill="currentColor" stroke="none"/><path d="M13 13 17 23 11 19 8 12M17 27 28 33 32 43 36 33 45 27M51 13 47 23 53 19 56 12" stroke-width="2.5"/><path d="M27 38 32 51 37 38 32 43ZM15 29 25 32 29 39 20 36ZM49 29 39 32 35 39 44 36Z" fill="currentColor" stroke="none"/><path d="M26 36 30 39 26 38ZM38 36 34 39 38 38Z" fill="var(--chrome)" stroke="none"/></svg><strong>Mazatl</strong>
   </button>
   <div id="tab-list" role="tablist" aria-label="Pestañas"></div>
   <button id="newtab" title="Nueva pestaña" aria-label="Nueva pestaña"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
@@ -555,7 +555,7 @@ select:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 #status{min-height:22px;margin:13px 0 0;font-size:12px}#status.error{color:var(--error)}#status.ok{color:var(--success)}
 </style></head><body data-theme="__THEME__" style="--accent:__ACCENT__;--focus:__ACCENT__">
 <main>
- <div class="eyebrow">Navegador</div><h1>Configuración</h1>
+ <div class="eyebrow">Mazatl</div><h1>Configuración</h1>
  <p>Personaliza cómo buscas y navegas. Tus preferencias se guardan en este dispositivo.</p>
  <section class="card" aria-labelledby="search-heading">
   <h2 id="search-heading">Búsqueda</h2>
@@ -566,7 +566,7 @@ select:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
  </section>
  <section class="card" aria-labelledby="security-heading">
   <h2 id="security-heading">Formularios y contraseñas</h2>
-  <p class="hint">WebView2 puede completar formularios y ofrecer guardar contraseñas nuevas. El ajuste solo afecta a este perfil de Navegador.</p>
+  <p class="hint">WebView2 puede completar formularios y ofrecer guardar contraseñas nuevas. El ajuste solo afecta a este perfil de Mazatl.</p>
   <label><input id="autofill-enabled" type="checkbox" __AUTOFILL__> Autorrellenar datos de formularios</label>
   <label><input id="password-save-enabled" type="checkbox" __PASSWORD_SAVE__> Guardar y completar contraseñas nuevas</label>
  </section>
@@ -588,7 +588,7 @@ const CONFIGURACION_HTML_V2: &str = r##"<!doctype html><html lang="es"><head><me
 body[data-theme="claro"]{color-scheme:light;--text:#172033;--muted:#4b596f;--accent:#275d95;--canvas:#f3f6fb;--surface:#fff;--surface2:#eef2f7;--input:#fff;--border:#748397;--focus:#1d5fa8;--ok:#176b4b;--error:#a12626}
 *{box-sizing:border-box}body{margin:0;min-height:100vh;background:var(--canvas);color:var(--text);font:14px 'Segoe UI',sans-serif}.layout{display:grid;grid-template-columns:230px minmax(0,1fr);min-height:100vh}.rail{position:sticky;top:0;height:100vh;padding:26px 13px;border-right:1px solid var(--border);background:var(--surface)}.brand{padding:0 12px 24px;font-size:18px;font-weight:650}.nav{display:grid;gap:4px}.nav a{padding:11px 12px;border-radius:9px;color:var(--muted);text-decoration:none}.nav a:hover,.nav a.active{background:var(--surface2);color:var(--text)}main{width:min(900px,100%);padding:40px clamp(18px,5vw,60px) 70px}.eyebrow{color:var(--accent);font-size:11px;font-weight:650;letter-spacing:.1em;text-transform:uppercase}h1{margin:8px 0 5px;font-size:30px}main>p{margin:0;color:var(--muted);line-height:1.5}.toolbar{position:sticky;top:0;z-index:2;padding:17px 0;background:var(--canvas)}input[type=search]{width:100%;height:42px;padding:0 13px;border:1px solid var(--border);border-radius:10px;background:var(--input);color:var(--text);font:14px 'Segoe UI',sans-serif}.group{scroll-margin-top:75px;margin:12px 0 30px}.group h2{margin:0 0 10px;font-size:20px}.card{display:grid;grid-template-columns:minmax(0,1fr) minmax(190px,270px);align-items:center;gap:20px;margin-top:9px;padding:17px 19px;border:1px solid var(--border);border-radius:13px;background:var(--surface)}.card[hidden],.group[hidden]{display:none}.copy h3{margin:0 0 5px;font-size:14px}.hint{margin:0;color:var(--muted);font-size:12px;line-height:1.5}.control{justify-self:stretch}.control select,.control input[type=text]{width:100%;height:38px;padding:0 10px;border:1px solid var(--border);border-radius:9px;background:var(--input);color:var(--text);font:13px 'Segoe UI',sans-serif}.toggle{display:flex;align-items:center;gap:9px;cursor:pointer}.toggle input{width:18px;height:18px;accent-color:var(--accent)}.quick-link{padding:9px 12px;border:1px solid var(--border);border-radius:9px;background:var(--surface2);color:var(--text);cursor:pointer}.quick-link:hover{border-color:var(--accent)}#status{min-height:20px;color:var(--muted);font-size:12px}#status.error{color:var(--error)}#status.ok{color:var(--ok)}
 @media(max-width:740px){.layout{grid-template-columns:1fr}.rail{position:relative;height:auto;padding:14px;border-right:0;border-bottom:1px solid var(--border)}.brand{padding:0 5px 10px}.nav{grid-template-columns:repeat(2,1fr)}main{padding:24px 15px 50px}.card{grid-template-columns:1fr;gap:12px}}
-</style></head><body data-theme="__THEME__" style="--accent:__ACCENT__;--focus:__ACCENT__"><div class="layout"><aside class="rail"><div class="brand">Configuración</div><nav class="nav" aria-label="Categorías"><a href="#general" class="active">General</a><a href="#appearance">Apariencia</a><a href="#privacy">Privacidad y seguridad</a><a href="#data">Perfiles y datos</a><a href="#system">Sistema</a></nav></aside><main><div class="eyebrow">Navegador</div><h1>Configuración</h1><p>Preferencias de este perfil. Busca una opción o entra por categoría.</p><div class="toolbar"><input id="settings-search" type="search" placeholder="Buscar configuración" aria-label="Buscar configuración"></div>
+</style></head><body data-theme="__THEME__" style="--accent:__ACCENT__;--focus:__ACCENT__"><div class="layout"><aside class="rail"><div class="brand">Configuración</div><nav class="nav" aria-label="Categorías"><a href="#general" class="active">General</a><a href="#appearance">Apariencia</a><a href="#privacy">Privacidad y seguridad</a><a href="#data">Perfiles y datos</a><a href="#system">Sistema</a></nav></aside><main><div class="eyebrow">Mazatl</div><h1>Configuración</h1><p>Preferencias de este perfil. Busca una opción o entra por categoría.</p><div class="toolbar"><input id="settings-search" type="search" placeholder="Buscar configuración" aria-label="Buscar configuración"></div>
 <section id="general" class="group"><h2>General</h2><article class="card" data-search="búsqueda motor buscador"><div class="copy"><h3>Motor de búsqueda</h3><p class="hint">Se usa en la barra de direcciones y en nueva pestaña.</p></div><div class="control"><select id="search-engine">__SEARCH_OPTIONS__</select></div></article><article class="card" data-search="proveedor motor búsqueda personalizado plantilla"><div class="copy"><h3>Agregar proveedor</h3><p class="hint">Pega una plantilla HTTPS que incluya {searchTerms}. Los motores se guardan en este perfil.</p></div><div class="control"><input id="provider-name" type="text" maxlength="60" placeholder="Nombre (p. ej. Ecosia)"><input id="provider-template" type="text" maxlength="2048" placeholder="https://…/?q={searchTerms}"><button id="provider-add" class="quick-link" type="button">Agregar motor</button><div id="provider-list"></div></div></article><article class="card" data-search="inicio sesión pestañas nueva"><div class="copy"><h3>Al iniciar</h3><p class="hint">Abre nueva pestaña o continúa con las pestañas anteriores.</p></div><div class="control"><select id="startup-mode"><option value="nueva">Abrir nueva pestaña</option><option value="sesion">Continuar donde lo dejé</option></select></div></article></section>
 <section id="appearance" class="group"><h2>Apariencia</h2><article class="card" data-search="tema color fondo wallpaper personalización"><div class="copy"><h3>Tema, color y fondo</h3><p class="hint">Tema claro u oscuro, acento, fondos y paquetes visuales.</p></div><div class="control"><button class="quick-link" onclick="window.ipc.postMessage('config:sidebar:appearance')">Abrir personalización</button></div></article></section>
 <section id="privacy" class="group"><h2>Privacidad y seguridad</h2><article class="card" data-search="anuncios rastreadores filtros"><div class="copy"><h3>Bloqueo de anuncios y rastreadores</h3><p class="hint">Usa las listas de filtros instaladas para solicitudes web.</p></div><label class="toggle control"><input id="adblock-enabled" type="checkbox" __ADBLOCK__> Activado</label></article><article class="card" data-search="autorrelleno formularios"><div class="copy"><h3>Autorrelleno de formularios</h3><p class="hint">Permite a WebView2 completar datos de formularios.</p></div><label class="toggle control"><input id="autofill-enabled" type="checkbox" __AUTOFILL__> Activado</label></article><article class="card" data-search="contraseñas guardar"><div class="copy"><h3>Guardar contraseñas nuevas</h3><p class="hint">Permite a WebView2 ofrecer guardar y completar credenciales.</p></div><label class="toggle control"><input id="password-save-enabled" type="checkbox" __PASSWORD_SAVE__> Activado</label></article><article class="card" data-search="borrar cookies caché historial"><div class="copy"><h3>Datos de navegación</h3><p class="hint">Borra el historial y solicita a WebView2 limpiar caché y cookies.</p></div><button id="clear-data" class="quick-link control">Borrar datos…</button></article></section>
@@ -2741,7 +2741,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     BLOQUEADOR_ACTIVO.store(cargar_booleano("bloqueador", true), Ordering::Relaxed);
     let event_loop = EventLoopBuilder::<Evento>::with_user_event().build();
     let window = WindowBuilder::new()
-        .with_title("Navegador")
+        .with_title("Mazatl")
         .with_window_icon(Some(icono_ventana()?))
         .with_inner_size(LogicalSize::new(1100.0, 750.0))
         .with_decorations(false)
@@ -2766,7 +2766,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     let mut fondo_personalizado = cargar_fondo_personalizado(&token_fondo);
     let html_barra = if privado() {
-        render_barra(tema).replace("Navegador</strong>", "Navegador privado</strong>")
+        render_barra(tema).replace("Mazatl</strong>", "Mazatl privado</strong>")
     } else {
         render_barra(tema)
     };
@@ -4844,7 +4844,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 ultimo_maximizado = Some(maximizada);
             }
             let t = &pestanas[activa];
-            let titulo = format!("{} - Navegador{}", t.titulo, if privado() { " privado" } else { "" });
+            let titulo = format!("{} - Mazatl{}", t.titulo, if privado() { " privado" } else { "" });
             if titulo != ultimo_titulo_ventana {
                 window.set_title(&titulo);
                 ultimo_titulo_ventana = titulo;

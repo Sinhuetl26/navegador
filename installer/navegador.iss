@@ -1,10 +1,10 @@
 #ifndef AppVersion
-  #define AppVersion "0.1.6"
+  #define AppVersion "0.1.7"
 #endif
 
 [Setup]
 AppId={{30DF56B6-98DF-4B63-BA15-A3CE04EF8501}
-AppName=Navegador
+AppName=Mazatl
 AppVersion={#AppVersion}
 AppPublisher=Sinhuetl26
 AppPublisherURL=https://github.com/Sinhuetl26/navegador
@@ -23,7 +23,7 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 VersionInfoVersion={#AppVersion}.0
-VersionInfoProductName=Navegador
+VersionInfoProductName=Mazatl
 VersionInfoCompany=Sinhuetl26
 
 [Tasks]
@@ -34,11 +34,11 @@ Source: "..\target\release\navegador.exe"; DestDir: "{app}"; Flags: ignoreversio
 Source: "..\target\release\WebView2Bootstrapper.exe"; Flags: dontcopy
 
 [Icons]
-Name: "{group}\Navegador"; Filename: "{app}\navegador.exe"
-Name: "{autodesktop}\Navegador"; Filename: "{app}\navegador.exe"; Tasks: desktopicon
+Name: "{group}\Mazatl"; Filename: "{app}\navegador.exe"
+Name: "{autodesktop}\Mazatl"; Filename: "{app}\navegador.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\navegador.exe"; Description: "Abrir Navegador"; Flags: nowait runasoriginaluser
+Filename: "{app}\navegador.exe"; Description: "Abrir Mazatl"; Flags: nowait runasoriginaluser
 
 [Code]
 const

@@ -215,7 +215,7 @@ function actualizacionEstado(estado,valor){
  const panel=$('update-panel'),titulo=$('update-title'),mensaje=$('update-message');
  const textos={
   checking:['Buscando actualizaciones','Comprobando la versión disponible…'],
-  current:['Navegador está actualizado','Ya tienes la versión más reciente.'],
+  current:['Mazatl está actualizado','Ya tienes la versión más reciente.'],
   available:['Actualización disponible','La versión '+valor+' está lista para instalarse. Se cerrará el navegador durante la instalación.'],
   installing:['Preparando instalación','Windows puede solicitar permiso para instalar la actualización.'],
   error:['No se pudo actualizar',valor]
@@ -361,7 +361,7 @@ function pintarExtensiones(items){
   compacta.append(icono,titulo,activar);fila.append(compacta);
   const detalle=document.createElement('details'),resumen=document.createElement('summary');resumen.textContent='Detalles';detalle.append(resumen);fila.append(detalle);
   const id=document.createElement('p');id.textContent='ID: '+extension.id;detalle.append(id);
-  const origen=document.createElement('p');origen.textContent='Origen local: '+(extension.source||'no registrado por Navegador');detalle.append(origen);
+  const origen=document.createElement('p');origen.textContent='Origen local: '+(extension.source||'no registrado por Mazatl');detalle.append(origen);
   if(extension.version){const version=document.createElement('p');version.textContent='Versión '+extension.version;detalle.append(version)}
   if(extension.sha256){const hash=document.createElement('p');hash.textContent='SHA-256: '+extension.sha256;detalle.append(hash)}
   if(extension.permissions&&extension.permissions.length){

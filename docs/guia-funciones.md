@@ -1,18 +1,19 @@
-# Guía de funciones de Navegador
+# Guía de funciones de Mazatl
 
 Consulta [Validación y rendimiento](validacion-y-rendimiento.md) para las pruebas locales, las mediciones de procesos y las limitaciones actuales de favicons y extensiones.
 
-Navegador ligero para Windows, escrito en Rust y basado en Microsoft Edge WebView2.
+Mazatl es un navegador de escritorio para Windows, escrito en Rust y basado en Microsoft Edge WebView2.
 
 ## Descargar
 
-La versión **0.1.6** se distribuye mediante [GitHub Releases](https://github.com/Sinhuetl26/navegador/releases/tag/v0.1.6). Descarga `Navegador-Setup-0.1.6.exe` o el bundle `Navegador-WiX-Setup-0.1.6.exe`. También puedes instalar `Navegador-0.1.6.msi` directamente. Cada instalador incluye un archivo `.sha256` para verificarlo.
+Mazatl **0.1.7** se distribuye desde [GitHub Releases](https://github.com/Sinhuetl26/navegador/releases/tag/v0.1.7). El instalador mantiene el nombre de archivo Navegador para conservar el canal de actualizaciones. Cada instalador incluye un archivo `.sha256` para verificarlo.
 
 ## Funciones
 
 - Pestañas fijadas y agrupadas, búsqueda de pestañas abiertas y recuperación de pestañas cerradas.
 - Vista previa, controles de audio, búsqueda en la página y atajos de navegación.
 - Barra de herramientas configurable y recuperación de sesiones mediante instantáneas.
+- Filosofía, símbolo y colores descritos en [Identidad visual](identidad.md).
 - Pruebas locales de estabilidad y medición de recursos descritas en [Prioridad 3](prioridad-3.md).
 
 - Pestañas que se pueden crear, cerrar y reordenar arrastrándolas.
