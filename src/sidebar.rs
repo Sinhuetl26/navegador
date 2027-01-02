@@ -3,6 +3,7 @@ pub const HTML: &str = r#"<!doctype html><meta charset="utf-8">
 :root{color-scheme:dark;--text:#e8edf6;--muted:#aebbd0;--control-text:#c7d0df;--accent:#83b7ff;--focus:#78a9ff;--canvas:#171b25;--surface:#202531;--surface-alt:#263244;--control-bg:#151d29;--hover:#252d3a;--border:#46566d;--line:#ffffff18;--input:var(--control-bg);--input-text:#f3f6fc;--warning-text:#f1d18b;--warning-bg:#c18b2014;--warning-border:#d6a94c55;--error:#ff9a9a}
 body[data-theme="claro"]{color-scheme:light;--text:#172033;--muted:#4b596f;--control-text:#40516a;--accent:#275d95;--focus:#1d5fa8;--canvas:#f1f4f8;--surface:#e8edf5;--surface-alt:#eef2f7;--control-bg:#fff;--hover:#dce3ee;--border:#748397;--line:#8794a5;--input:var(--control-bg);--input-text:#172033;--warning-text:#684b00;--warning-bg:#fff4d1;--warning-border:#ab7f22;--error:#a12626}
 *{box-sizing:border-box;margin:0;font:13px 'Segoe UI',sans-serif}
+[hidden]{display:none!important}
 html,body{width:100%;height:100%;overflow:hidden}
 body{color:var(--text);background:var(--canvas);user-select:none}
 button{display:flex;align-items:center;border:0;background:transparent;border-radius:9px;min-width:0;cursor:pointer;color:var(--control-text)}
@@ -50,6 +51,19 @@ summary:hover{background:var(--hover)}
 .extension-meta,.extension-row p{margin:5px 0;color:var(--muted);font-size:10px;line-height:1.5;overflow-wrap:anywhere}
 .extension-permissions{margin:5px 0;padding-left:18px;color:var(--muted);font-size:10px;line-height:1.5}
 .extension-row{margin-top:8px;padding:9px;border:1px solid var(--line);border-radius:9px;background:var(--surface-alt)}
+.extension-compact{display:flex;align-items:center;gap:9px;padding:9px 0;border-bottom:1px solid var(--line)}
+.extension-compact img,.extension-placeholder{width:24px;height:24px;object-fit:contain;flex:none}
+.extension-name{flex:1;min-width:0;font-size:13px;overflow-wrap:anywhere}
+.extension-switch{appearance:none;width:34px;height:20px;border-radius:20px;background:#687387;position:relative;cursor:pointer;flex:none}
+.extension-switch:checked{background:#4b87e5}
+.extension-switch:before{content:"";position:absolute;left:3px;top:3px;width:14px;height:14px;border-radius:50%;background:white;transition:transform .15s}
+.extension-switch:checked:before{transform:translateX(14px)}
+#update-panel{margin:8px 0 14px;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--surface-alt)}
+#update-panel[hidden]{display:none}
+#update-panel h3{font-size:14px;margin:0 0 6px}
+#update-panel p{font-size:12px;line-height:1.5;color:var(--muted);overflow-wrap:anywhere;margin:0 0 9px}
+#update-panel button{border:1px solid var(--line);border-radius:8px;padding:7px 10px;background:var(--surface-alt);color:var(--text);cursor:pointer}
+#update-install{background:#346ac4!important;color:white!important}
 .extension-actions{display:grid;grid-template-columns:1fr 1fr;gap:5px;margin-top:7px}
 .extension-actions .side-link{justify-content:center;padding:4px 6px;border:1px solid var(--line);background:var(--surface-alt);font-size:10px}
 .extension-state{margin:8px 0;padding:8px;border:1px solid var(--warning-border);border-radius:8px;background:var(--warning-bg);color:var(--warning-text);font-size:10px;line-height:1.5}
@@ -63,6 +77,42 @@ summary:hover{background:var(--hover)}
   <button id="collapse-menu" title="Contraer menú" aria-label="Contraer menú"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5 8 12l7 7"/></svg></button>
  </header>
  <div id="menu-scroll">
+  <button class="side-link" type="button" onclick="send('privado:abrir')">Nueva ventana privada</button>
+  <label id="private-options" hidden><input id="private-online" type="checkbox" onchange="send('privado:enlinea:'+this.checked)"> Permitir enviar lo escrito al buscador, Wikipedia y Wikidata para sugerencias durante esta ventana privada</label>
+  <button id="update-check" class="side-link" type="button" onclick="actualizacionEstado('checking','');send('actualizar')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M5.5 9a7 7 0 0 1 11.8-2L20 12M4 12l2.7 5a7 7 0 0 0 11.8-2"/></svg>Buscar actualizaciones</button>
+  <section id="update-panel" hidden aria-live="polite">
+   <h3 id="update-title"></h3><p id="update-message"></p>
+   <button id="update-install" type="button" hidden onclick="actualizacionEstado('installing','');send('instalar')">Instalar actualización</button>
+   <button id="update-close" type="button" onclick="$('update-panel').hidden=true">Cerrar</button>
+  </section>
+  <details id="library-section">
+   <summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11v16l-5.5-3L5 20zM19 7v12"/></svg>Historial y marcadores</summary>
+   <div class="side-items">
+    <div class="appearance-field"><label for="library-search">Buscar</label><input id="library-search" placeholder="Título o dirección"></div>
+    <div class="appearance-field"><label for="library-kind">Colección</label><select id="library-kind"><option value="marcador">Marcadores</option><option value="historial">Historial</option></select></div>
+    <div id="library-list"></div><button id="library-more" class="side-link" type="button" hidden>Mostrar más</button>
+   </div>
+  </details>
+  <details id="downloads-section" open>
+   <summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 5-5m-5 5-5-5M4 17v4h16v-4"/></svg>Descargas</summary>
+   <div class="side-items">
+    <p id="download-folder">Carpeta predeterminada de WebView2</p>
+    <button class="side-link" type="button" onclick="send('descargas:carpeta')">Elegir carpeta…</button>
+    <button class="side-link" type="button" onclick="send('descargas:predeterminada')">Restaurar carpeta predeterminada</button>
+    <div id="download-list" aria-live="polite">No hay descargas en esta sesión.</div>
+   </div>
+  </details>
+  <details id="permissions-section">
+   <summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4 6v6c0 5 4 8 8 10 4-2 8-5 8-10V6z"/><path d="m9 12 2 2 4-5"/></svg>Permisos de sitios</summary>
+   <div class="side-items">
+    <div class="appearance-field"><label for="permission-origin">Origen del sitio</label><input id="permission-origin" placeholder="https://ejemplo.com"></div>
+    <button class="side-link" type="button" onclick="send('permisos:sitio')">Usar sitio activo</button>
+    <div class="appearance-field"><label for="permission-kind">Permiso</label><select id="permission-kind"><option value="2">Cámara</option><option value="1">Micrófono</option><option value="3">Ubicación</option><option value="4">Notificaciones</option></select></div>
+    <div class="appearance-field"><label for="permission-state">Decisión</label><select id="permission-state"><option value="0">Preguntar de nuevo</option><option value="1">Permitir</option><option value="2">Bloquear</option></select></div>
+    <button class="side-link" type="button" onclick="guardarPermiso()">Guardar permiso</button>
+    <p id="permission-status" role="status"></p><div id="permission-list"></div>
+   </div>
+  </details>
   <details open>
    <summary><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></svg>Funciones</summary>
    <div class="side-items">
@@ -129,6 +179,8 @@ summary:hover{background:var(--hover)}
   </details>
   <details id="extensions-section">
    <summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h3v3a2 2 0 1 0 4 0V4h3a1 1 0 0 1 1 1v4h-2a2 2 0 1 0 0 4h2v6a1 1 0 0 1-1 1h-6v-2a2 2 0 1 0-4 0v2H5a1 1 0 0 1-1-1v-6h2a2 2 0 1 0 0-4H4V5a1 1 0 0 1 1-1h4Z"/></svg>Extensiones</summary>
+   <div id="extension-list"></div>
+   <details id="extension-management"><summary>Administrar extensiones</summary>
    <p id="extension-runtime-status" role="status">Comprobando compatibilidad con WebView2…</p>
    <p class="extension-note">El catálogo se abre externamente y no instala extensiones aquí. Solo se admiten carpetas desempaquetadas locales.</p>
    <p class="extension-note">En esta ventana, WebView2 no muestra iconos, badges ni popups de extensiones.</p>
@@ -152,13 +204,75 @@ summary:hover{background:var(--hover)}
     </div>
    </div>
    <div id="extension-status" role="status" aria-live="polite"></div>
-   <div id="extension-list"></div>
+   </details>
   </details>
  </div>
 </main>
 <script>
 const $=id=>document.getElementById(id),send=m=>window.ipc.postMessage(m);
 function abrirSeccion(id){const section=$(id);if(section)section.open=true}
+function actualizacionEstado(estado,valor){
+ const panel=$('update-panel'),titulo=$('update-title'),mensaje=$('update-message');
+ const textos={
+  checking:['Buscando actualizaciones','Comprobando la versión disponible…'],
+  current:['Navegador está actualizado','Ya tienes la versión más reciente.'],
+  available:['Actualización disponible','La versión '+valor+' está lista para instalarse. Se cerrará el navegador durante la instalación.'],
+  installing:['Preparando instalación','Windows puede solicitar permiso para instalar la actualización.'],
+  error:['No se pudo actualizar',valor]
+ };
+ const [t,m]=textos[estado]||textos.error;
+ panel.hidden=false;titulo.textContent=t;mensaje.textContent=m;
+ $('update-install').hidden=estado!=='available';
+ $('update-check').disabled=estado==='checking'||estado==='installing';
+ $('update-close').disabled=estado==='checking'||estado==='installing';
+}
+let biblioteca=[[],[]],limiteBiblioteca=50;
+function mostrarBiblioteca(datos){biblioteca=datos;renderBiblioteca()}
+function renderBiblioteca(){
+ const host=$('library-list'),tipo=$('library-kind').value,consulta=$('library-search').value.toLocaleLowerCase();
+ const datos=biblioteca[tipo==='marcador'?0:1].filter(([url,titulo])=>(url+' '+titulo).toLocaleLowerCase().includes(consulta));
+ host.replaceChildren();
+ if(!datos.length)host.textContent='No hay resultados.';
+ for(const [url,titulo] of datos.slice(0,limiteBiblioteca)){
+  const row=document.createElement('article');row.className='extension-row';
+  const abrir=document.createElement('button');abrir.className='side-link';abrir.textContent=titulo||url;abrir.title=url;
+  abrir.onclick=()=>send('biblioteca:accion:'+JSON.stringify(['abrir',url]));row.append(abrir);
+  const direccion=document.createElement('p');direccion.textContent=url;direccion.style.overflowWrap='anywhere';row.append(direccion);
+  const quitar=document.createElement('button');quitar.className='side-link';quitar.textContent='Quitar';
+  quitar.onclick=()=>{if(confirm('¿Quitar esta entrada?'))send('biblioteca:accion:'+JSON.stringify([tipo,url]))};row.append(quitar);host.append(row)
+ }
+ $('library-more').hidden=datos.length<=limiteBiblioteca;
+}
+$('library-section').addEventListener('toggle',e=>{if(e.target.open)send('biblioteca:listar')});
+for(const id of ['library-search','library-kind'])$(id).addEventListener('input',()=>{limiteBiblioteca=50;renderBiblioteca()});
+$('library-more').onclick=()=>{limiteBiblioteca+=50;renderBiblioteca()};
+function estadoPermisos(mensaje){$('permission-status').textContent=mensaje}
+function origenPermisos(url){try{const u=new URL(url);if(u.protocol==='http:'||u.protocol==='https:'){$('permission-origin').value=u.origin;return}}catch(_){}estadoPermisos('La pestaña activa no tiene un origen web.')}
+function guardarPermiso(){send('permisos:guardar:'+JSON.stringify([$('permission-origin').value.trim(),Number($('permission-kind').value),Number($('permission-state').value)]))}
+function mostrarPermisos(items){
+ const host=$('permission-list');host.replaceChildren();
+ if(!items.length){host.textContent='No hay decisiones guardadas para estos permisos.';return}
+ const nombres={1:'Micrófono',2:'Cámara',3:'Ubicación',4:'Notificaciones'},estados={0:'Preguntar',1:'Permitido',2:'Bloqueado'};
+ for(const item of items){const row=document.createElement('article');row.className='extension-row';
+  const title=document.createElement('h3');title.textContent=item.origen;row.append(title);
+  const info=document.createElement('p');info.textContent=(nombres[item.tipo]||'Permiso')+' · '+(estados[item.estado]||'');row.append(info);
+  const reset=document.createElement('button');reset.className='side-link';reset.textContent='Preguntar de nuevo';reset.onclick=()=>send('permisos:guardar:'+JSON.stringify([item.origen,item.tipo,0]));row.append(reset);host.append(row)
+ }
+}
+$('permissions-section').addEventListener('toggle',e=>{if(e.target.open)send('permisos:listar')});
+function carpetaDescargas(carpeta){$('download-folder').textContent=carpeta||'Carpeta predeterminada de WebView2'}
+function mostrarDescargas(items){
+ const host=$('download-list');host.replaceChildren();
+ if(!items.length){host.textContent='No hay descargas en esta sesión.';return}
+ for(const item of items){
+  const row=document.createElement('article');row.className='extension-row';
+  const title=document.createElement('h3');title.textContent=item.ruta.split(/[\\\\/]/).pop()||'Archivo';row.append(title);
+  const status=document.createElement('p');status.textContent=item.estado+' · '+(item.recibidos/1048576).toFixed(1)+' MB';row.append(status);
+  if(item.estado==='Completada'){const reveal=document.createElement('button');reveal.className='side-link';reveal.textContent='Mostrar en carpeta';reveal.onclick=()=>send('descargas:mostrar:'+item.id);row.append(reveal)}
+  if(item.estado==='En curso'&&item.total>0){const progress=document.createElement('progress');progress.max=item.total;progress.value=Math.min(item.recibidos,item.total);progress.style.width='100%';row.append(progress)}
+  host.append(row)
+ }
+}
 let extensionPreviewActual=null,extensionsAvailable=false;
 function pintarCredenciales(items){
  const host=$('credential-list');host.replaceChildren();
@@ -237,22 +351,27 @@ function pintarExtensiones(items){
  if(!items.length){lista.textContent='No hay extensiones instaladas en este perfil.';return}
  for(const extension of items){
   const fila=document.createElement('article');fila.className='extension-row';
-  const titulo=document.createElement('h3');titulo.textContent=extension.name;fila.append(titulo);
-  const id=document.createElement('p');id.textContent='ID: '+extension.id;fila.append(id);
-  const estado=document.createElement('p');estado.textContent=extension.enabled?'Habilitada':'Deshabilitada';fila.append(estado);
-  const origen=document.createElement('p');origen.textContent='Origen local: '+(extension.source||'no registrado por Navegador');fila.append(origen);
-  if(extension.version){const version=document.createElement('p');version.textContent='Versión '+extension.version;fila.append(version)}
-  if(extension.sha256){const hash=document.createElement('p');hash.textContent='SHA-256: '+extension.sha256;fila.append(hash)}
+  const compacta=document.createElement('div');compacta.className='extension-compact';
+  const icono=document.createElement(extension.icon?'img':'span');
+  if(extension.icon){icono.src=extension.icon;icono.alt=''}else{icono.className='extension-placeholder';icono.textContent='🧩'}
+  const titulo=document.createElement('span');titulo.className='extension-name';titulo.textContent=extension.name;
+  const activar=document.createElement('input');activar.type='checkbox';activar.className='extension-switch';activar.checked=extension.enabled;
+  activar.setAttribute('aria-label','Activar '+extension.name);
+  activar.onchange=()=>{activar.disabled=true;send('ext:toggle:'+extension.id+':'+activar.checked)};
+  compacta.append(icono,titulo,activar);fila.append(compacta);
+  const detalle=document.createElement('details'),resumen=document.createElement('summary');resumen.textContent='Detalles';detalle.append(resumen);fila.append(detalle);
+  const id=document.createElement('p');id.textContent='ID: '+extension.id;detalle.append(id);
+  const origen=document.createElement('p');origen.textContent='Origen local: '+(extension.source||'no registrado por Navegador');detalle.append(origen);
+  if(extension.version){const version=document.createElement('p');version.textContent='Versión '+extension.version;detalle.append(version)}
+  if(extension.sha256){const hash=document.createElement('p');hash.textContent='SHA-256: '+extension.sha256;detalle.append(hash)}
   if(extension.permissions&&extension.permissions.length){
    const perms=document.createElement('ul');perms.className='extension-permissions';
-   perms.replaceChildren(...extension.permissions.map(item=>{const li=document.createElement('li');li.textContent=item;return li}));fila.append(perms)
+   perms.replaceChildren(...extension.permissions.map(item=>{const li=document.createElement('li');li.textContent=item;return li}));detalle.append(perms)
   }
   const acciones=document.createElement('div');acciones.className='extension-actions';
-  const activar=document.createElement('button');activar.className='side-link';activar.textContent=extension.enabled?'Deshabilitar':'Habilitar';
-  activar.onclick=()=>{activar.disabled=true;send('ext:toggle:'+extension.id+':'+(!extension.enabled))};
   const quitar=document.createElement('button');quitar.className='side-link';quitar.textContent='Quitar';
   quitar.onclick=()=>{if(confirm('¿Quitar '+extension.name+' de este perfil?')){quitar.disabled=true;send('ext:remove:'+extension.id)}};
-  acciones.append(activar,quitar);fila.append(acciones);lista.append(fila)
+  acciones.append(quitar);detalle.append(acciones);lista.append(fila)
  }
 }
 $('collapse-menu').onclick=()=>send('panel:cerrar');

@@ -1,5 +1,17 @@
 # Notas de versión
 
+## 0.1.5
+
+- Barra de marcadores bajo la navegación con favicons persistentes.
+- Accesos a extensiones y descargas en la barra, con interruptores de extensión y aviso de descargas nuevas.
+- Panel integrado para la comprobación manual de actualizaciones.
+- Comprobación al iniciar una instalación administrada de Windows y ejecución del instalador verificado cuando hay una versión posterior.
+- Sugerencias de la barra con búsquedas anteriores, resultados del motor, historial y marcadores. Las filas enriquecidas requieren una imagen y descripción disponibles.
+- Selección inicial estable al escribir, navegación con flechas y cierre con Escape. Las sugerencias en línea de la ventana privada requieren activación expresa.
+- Resaltado de pestañas al pasar el mouse, menos actualizaciones repetidas y suspensión de pestañas inactivas después de 20 segundos cuando corresponde.
+- Agrupación de guardados de sesión e historial y diagnóstico local opcional de tiempos de pestañas.
+- Menús independientes de descargas y extensiones, con estado de descargas y controles de activación de extensiones.
+
 ## 0.1.4
 
 - Migración local desde perfiles de Chrome, Edge, Opera y Opera GX para marcadores, historial, motor compatible, páginas de inicio y extensiones revisadas.

@@ -43,6 +43,7 @@ pub fn download_latest() -> UpdateResult<Option<PendingUpdate>> {
         .build()?;
     let release = client
         .get(API_URL)
+        .timeout(Duration::from_secs(8))
         .send()?
         .error_for_status()?
         .json::<Release>()?;
@@ -125,6 +126,70 @@ pub fn download_latest() -> UpdateResult<Option<PendingUpdate>> {
         installer_path,
         expected_sha256,
     }))
+}
+
+// Solo una instalación administrada debe reemplazarse con el instalador del sistema.
+pub fn installed_location() -> bool {
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    let Some(program_files) = std::env::var_os("ProgramFiles") else {
+        return false;
+    };
+    let expected = PathBuf::from(program_files)
+        .join("Navegador")
+        .join("navegador.exe");
+    exe.to_string_lossy()
+        .eq_ignore_ascii_case(&expected.to_string_lossy())
+}
+
+pub fn launch_silent(update: &PendingUpdate) -> UpdateResult<()> {
+    verify_pending(update)?;
+    launch_installer(
+        &update.installer_path,
+        "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /NORESTARTAPPLICATIONS",
+    )
+}
+
+pub fn launch_interactive(update: &PendingUpdate) -> UpdateResult<()> {
+    verify_pending(update)?;
+    launch_installer(&update.installer_path, "")
+}
+
+// ShellExecute solicita la elevación de Windows para instaladores con manifiesto admin.
+fn launch_installer(path: &PathBuf, arguments: &str) -> UpdateResult<()> {
+    use std::{ffi::OsStr, os::windows::ffi::OsStrExt};
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn ShellExecuteW(
+            hwnd: *mut std::ffi::c_void,
+            operation: *const u16,
+            file: *const u16,
+            parameters: *const u16,
+            directory: *const u16,
+            show: i32,
+        ) -> isize;
+    }
+    let wide = |s: &OsStr| s.encode_wide().chain(Some(0)).collect::<Vec<_>>();
+    let verb = wide(OsStr::new("runas"));
+    let file = wide(path.as_os_str());
+    let args = wide(OsStr::new(arguments));
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            file.as_ptr(),
+            args.as_ptr(),
+            std::ptr::null(),
+            1,
+        )
+    };
+    if result <= 32 {
+        return Err(update_error(format!(
+            "Windows no pudo iniciar el instalador (código {result})."
+        )));
+    }
+    Ok(())
 }
 
 pub fn verify_pending(update: &PendingUpdate) -> UpdateResult<()> {

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="es"><meta charset="utf-8"><title>Prueba de reproducción</title>
+<style>body{font:16px Segoe UI,sans-serif;padding:24px}canvas,video{width:320px;height:180px}button{padding:10px;margin:8px}</style>
+<h1>Prueba local de reproducción</h1>
+<canvas id="canvas" width="320" height="180"></canvas>
+<video id="video" playsinline></video>
+<p><button id="play">Reproducir prueba</button><button id="stop">Detener</button></p>
+<p id="status"></p>
+<script>
+const canvas=document.getElementById('canvas'), ctx=canvas.getContext('2d');
+const video=document.getElementById('video'), status=document.getElementById('status');
+let audio,oscillator,stream;
+setInterval(()=>{
+ const t=Date.now()/1000;
+ ctx.fillStyle='#17324d';ctx.fillRect(0,0,320,180);
+ ctx.fillStyle='#47d3b4';ctx.fillRect((t*45)%280,70,40,40);
+ status.textContent='Página '+document.visibilityState+' · vídeo '+(video.paused?'pausado':'reproduciendo')+' · audio '+(audio?.state||'sin iniciar')+' · '+(video.currentTime||0).toFixed(1)+' s';
+},250);
+document.getElementById('play').onclick=async()=>{
+ if(!audio){
+  audio=new AudioContext();oscillator=audio.createOscillator();
+  const gain=audio.createGain(), output=audio.createMediaStreamDestination();
+  gain.gain.value=0.015;oscillator.connect(gain).connect(output);oscillator.start();
+  stream=canvas.captureStream(4);output.stream.getAudioTracks().forEach(t=>stream.addTrack(t));video.srcObject=stream;
+ }
+ await audio.resume();await video.play();
+};
+document.getElementById('stop').onclick=()=>{video.pause();if(audio)audio.suspend()};
+</script></html>

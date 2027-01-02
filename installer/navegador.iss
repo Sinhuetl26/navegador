@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "0.1.4"
+  #define AppVersion "0.1.5"
 #endif
 
 [Setup]
@@ -36,6 +36,9 @@ Source: "..\target\release\WebView2Bootstrapper.exe"; Flags: dontcopy
 [Icons]
 Name: "{group}\Navegador"; Filename: "{app}\navegador.exe"
 Name: "{autodesktop}\Navegador"; Filename: "{app}\navegador.exe"; Tasks: desktopicon
+
+[Run]
+Filename: "{app}\navegador.exe"; Description: "Abrir Navegador"; Flags: nowait runasoriginaluser
 
 [Code]
 const

@@ -1,11 +1,15 @@
 #![windows_subsystem = "windows"]
 
 mod data_transfer;
+mod downloads;
 mod extensions;
 mod gist_sync;
 mod migration;
+mod omnibox;
+mod permissions;
 mod profiles;
 mod sidebar;
+mod sugerencias;
 mod theme_packs;
 mod updater;
 mod vault;
@@ -16,6 +20,7 @@ use adblock::{
     lists::{FilterSet, ParseOptions},
     request::Request,
 };
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use extensions::{ExtensionRecord, InstalledExtension, PendingExtension};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -27,7 +32,7 @@ use std::{
     rc::Rc,
     sync::{
         OnceLock,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 use tao::{
@@ -39,9 +44,10 @@ use tao::{
 use wallpaper::{FONDOS_INICIO, FondoInicio, FondoPersonalizado, TipoMediaFondo};
 use webview2_com::{
     BrowserExtensionEnableCompletedHandler, BrowserExtensionRemoveCompletedHandler,
-    FaviconChangedEventHandler, Microsoft::Web::WebView2::Win32::*,
-    ProfileAddBrowserExtensionCompletedHandler, ProfileGetBrowserExtensionsCompletedHandler,
-    TrySuspendCompletedHandler, WebResourceRequestedEventHandler, take_pwstr,
+    FaviconChangedEventHandler, GetFaviconCompletedHandler, Microsoft::Web::WebView2::Win32::*,
+    ProcessFailedEventHandler, ProfileAddBrowserExtensionCompletedHandler,
+    ProfileGetBrowserExtensionsCompletedHandler, TrySuspendCompletedHandler,
+    WebResourceRequestedEventHandler, take_pwstr,
 };
 use windows::core::{Interface, PCWSTR, PWSTR, w};
 use wry::{
@@ -74,8 +80,11 @@ svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
 #tab-list[data-overflow="true"]{scrollbar-color:var(--muted) var(--tab)}
 #tab-list::-webkit-scrollbar{height:3px}
 #tab-list::-webkit-scrollbar-thumb{background:var(--muted);border-radius:3px}
-.t{display:flex;align-items:center;gap:6px;flex:0 0 var(--tab-width,220px);width:var(--tab-width,220px);min-width:0;height:34px;padding:0 5px 0 10px;border:1px solid transparent;border-radius:9px;background:var(--tab)}
+.t{display:flex;align-items:center;gap:6px;flex:0 0 var(--tab-width,220px);width:var(--tab-width,220px);min-width:0;height:34px;padding:0 5px 0 10px;border:1px solid transparent;border-radius:9px;background:var(--tab);cursor:default;transition:background-color 100ms ease,border-color 100ms ease}
+.t:hover{background:var(--hover);border-color:var(--border)}
 .t.a{background:var(--tab-active);border-color:var(--active-border)}
+.t.a:hover{border-color:var(--accent)}
+@media(prefers-reduced-motion:reduce){.t{transition:none}}
 .t.arr{opacity:.55}
 .t .page-icon{width:16px;height:16px;flex:0 0 16px;object-fit:contain;border-radius:4px;background:var(--favicon-bg)}
 .t .page-fallback{color:var(--accent)}
@@ -98,6 +107,17 @@ svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
 #url:focus{border-color:var(--focus);background:var(--input-focus)}
 #url::placeholder{color:var(--muted)}
 #star.active{color:var(--star)}
+#bookmarks-bar{height:35px;display:flex;align-items:center;gap:4px;padding:0 10px;overflow-x:auto;scrollbar-width:none;background:var(--nav);border-top:1px solid var(--border)}
+#bookmarks-bar button{display:flex;align-items:center;gap:7px;flex:0 0 auto;max-width:190px;height:28px;padding:0 9px;border:0;border-radius:7px;background:transparent;color:var(--text);cursor:pointer;font-size:12px}
+#bookmarks-bar button:hover{background:var(--hover)}
+#bookmarks-bar .page-icon{width:16px;height:16px;flex:none}
+#bookmarks-bar button span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#bookmarks-bar .empty-bookmarks{font-size:11px;color:var(--muted);padding-left:6px}
+#downloads-nav{position:relative}
+#downloads-dot{position:absolute;top:5px;right:5px;width:8px;height:8px;background:#56a4ff;border:1px solid var(--nav);border-radius:50%;display:none}
+#downloads-nav[data-unread="true"] #downloads-dot{display:block}
+.download-flight{position:fixed;z-index:20;pointer-events:none;width:20px;height:20px;color:var(--accent)}
+@media(prefers-reduced-motion:reduce){.download-flight{display:none}}
 @media(max-width:720px){.brand strong{display:none}.brand{padding:0 4px}.win{width:38px}}
  </style><body data-theme="__THEME__" style="--accent:__ACCENT__;--focus:__ACCENT__">
 <div id="chrome">
@@ -118,12 +138,13 @@ svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
   <button class="nav-button" data-m="atras" title="Atrás" aria-label="Atrás"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5-7 7 7 7M7 12h13"/></svg></button>
   <button class="nav-button" data-m="adelante" title="Adelante" aria-label="Adelante"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 5 7 7-7 7m7-7H4"/></svg></button>
   <button id="rec" class="nav-button" title="Recargar" aria-label="Recargar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.5 9a7 7 0 0 1 11.8-2L20 12M4 12l2.7 5a7 7 0 0 0 11.8-2"/></svg></button>
-  <input id="url" list="sug" spellcheck="false" autocomplete="off" aria-label="Buscar o introducir dirección" placeholder="Busca o escribe una dirección"><datalist id="sug"></datalist>
+  <input id="url" spellcheck="false" autocomplete="off" aria-label="Buscar o introducir dirección" placeholder="Busca o escribe una dirección">
   <button data-m="marcar" id="star" class="nav-button" title="Añadir a marcadores" aria-label="Añadir a marcadores"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5h10a1 1 0 0 1 1 1V20l-6-3.5L6 20V5.5a1 1 0 0 1 1-1z"/></svg></button>
   <button data-m="configuracion" class="nav-button" title="Configuración" aria-label="Configuración"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="m19.4 15 .1.1 1.2.9-1.2 2.1-1.4-.6a8 8 0 0 1-1.8 1l-.2 1.5h-2.4l-.3-1.5a8 8 0 0 1-1.8-1l-1.4.6-1.2-2.1 1.2-.9a7 7 0 0 1 0-2l-1.2-.9 1.2-2.1 1.4.6a8 8 0 0 1 1.8-1l.3-1.5h2.4l.2 1.5a8 8 0 0 1 1.8 1l1.4-.6 1.2 2.1-1.2.9a7 7 0 0 1 0 2z" transform="translate(-1 -1)"/></svg></button>
-  <button data-m="actualizar" id="actualizar" class="nav-button" title="Buscar actualizaciones" aria-label="Buscar actualizaciones"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.5 9a7 7 0 0 1 11.8-2L20 12M4 12l2.7 5a7 7 0 0 0 11.8-2"/></svg></button>
-  <button id="borrar" class="nav-button" title="Borrar historial, caché y cookies" aria-label="Borrar historial, caché y cookies"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button>
+  <button data-m="descargas:panel" id="downloads-nav" class="nav-button" title="Descargas" aria-label="Descargas"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"/></svg><span id="downloads-dot"></span></button>
+  <button data-m="ext:panel" class="nav-button" title="Extensiones" aria-label="Extensiones"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h3v3a2 2 0 1 0 4 0V4h3v5h-2a2 2 0 1 0 0 4h2v6h-6v-2a2 2 0 1 0-4 0v2H4v-6h2a2 2 0 1 0 0-4H4V4z"/></svg></button>
  </div>
+ <div id="bookmarks-bar" role="navigation" aria-label="Barra de marcadores"></div>
 </div>
 <script>
 const $=id=>document.getElementById(id), url=$('url'), send=m=>window.ipc.postMessage(m);
@@ -157,9 +178,9 @@ function iconoPagina(favicon){
  if(!favicon)return fallback;
  try{
   const uri=new URL(favicon);
-  if(uri.protocol!=='https:'&&uri.protocol!=='http:')return fallback;
-  const image=document.createElement('img');image.className='page-icon';image.dataset.favicon=uri.href;image.alt='';image.draggable=false;
-  image.onerror=()=>image.replaceWith(fallback);image.src=uri.href;return image
+  if(!(favicon.startsWith('data:image/png;base64,')||uri.protocol==='https:'||uri.protocol==='http:'))return fallback;
+  const image=document.createElement('img');image.className='page-icon';image.dataset.favicon=claveFavicon(favicon);image.alt='';image.draggable=false;
+  image.onerror=()=>image.replaceWith(fallback);image.src=favicon;return image
  }catch(_){return fallback}
 }
 function conservarIcono(d,favicon){
@@ -171,7 +192,9 @@ function conservarIcono(d,favicon){
 function menuExpanded(open){$('brand').setAttribute('aria-expanded',open?'true':'false')}
 function pintar(tabs,activa,dir,marcado,carga){
  if(arrastre){pendiente=[tabs,activa,dir,marcado,carga];return}
- const lista=$('tab-list'),existentes=new Map([...lista.children].map(d=>[Number(d.dataset.id),d])),ids=new Set();
+ const lista=$('tab-list'),anteriorActiva=lista.querySelector('.t.a')?.dataset.id;
+ const ordenAnterior=[...lista.children].map(d=>d.dataset.id).join(',');
+ const existentes=new Map([...lista.children].map(d=>[Number(d.dataset.id),d])),ids=new Set();
  const nodos=tabs.map(([id,t,favicon])=>{
   let d=existentes.get(id);
   if(!d){
@@ -181,16 +204,22 @@ function pintar(tabs,activa,dir,marcado,carga){
    d.onclick=()=>{if(Date.now()<evitarClickHasta)return;send('ver:'+id)};
    d.onpointerdown=e=>{if(e.button!==0||e.target.closest('button'))return;arrastre={id,d,iniX:e.clientX,movido:false}}
   }else conservarIcono(d,favicon);
-  d.className='t'+(id===activa?' a':'');d.setAttribute('aria-selected',id===activa?'true':'false');d.title=t;
+  const clase='t'+(id===activa?' a':'');if(d.className!==clase)d.className=clase;
+  const elegida=String(id===activa);if(d.getAttribute('aria-selected')!==elegida)d.setAttribute('aria-selected',elegida);
+  if(d.title!==t)d.title=t;
   const titulo=d.querySelector('.tab-title');if(titulo.textContent!==t)titulo.textContent=t;
   ids.add(id);return d
  });
- for(const d of nodos)lista.appendChild(d);
+ for(let i=0;i<nodos.length;i++)if(lista.children[i]!==nodos[i])lista.insertBefore(nodos[i],lista.children[i]||null);
  for(const d of [...lista.children])if(!ids.has(Number(d.dataset.id)))d.remove();
- ajustarPestanas();
+ if(ordenAnterior!==[...lista.children].map(d=>d.dataset.id).join(','))ajustarPestanas();
+ else if(anteriorActiva!==String(activa))lista.querySelector('.t.a')?.scrollIntoView({block:'nearest',inline:'nearest'});
  if(document.activeElement!==url)url.value=dir;
  $('star').classList.toggle('active',marcado);cargando=carga;$('rec').title=carga?'Detener':'Recargar';$('rec').setAttribute('aria-label',$('rec').title);
- $('rec').innerHTML=carga?'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5h8v14H8z"/></svg>':'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.5 9a7 7 0 0 1 11.8-2L20 12M4 12l2.7 5a7 7 0 0 0 11.8-2"/></svg>';
+ if($('rec').dataset.carga!==String(carga)){
+  $('rec').dataset.carga=String(carga);
+  $('rec').innerHTML=carga?'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5h8v14H8z"/></svg>':'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.5 9a7 7 0 0 1 11.8-2L20 12M4 12l2.7 5a7 7 0 0 0 11.8-2"/></svg>';
+ }
  $('maximize').classList.toggle('maximized',window.maximized===true);
  pendiente=null;
 }
@@ -218,20 +247,89 @@ function soltar(e,cancelado){
 }
 addEventListener('pointerup',e=>soltar(e,false));
 addEventListener('pointercancel',e=>soltar(e,true));
-function sugerir(l){$('sug').replaceChildren(...l.map(([u,t])=>new Option(t,u)))}
-function actualizacionDisponible(v){$('actualizar').disabled=false;if(confirm('Hay una versión '+v+'. ¿Iniciar su instalación ahora?'))send('instalar')}
-function actualizacionNoDisponible(){$('actualizar').disabled=false;alert('Ya tienes la versión más reciente.')}
-function errorActualizacion(m){$('actualizar').disabled=false;alert('No se pudo comprobar o preparar la actualización: '+m)}
-function buscandoActualizaciones(){$('actualizar').disabled=true}
+let opciones=[],seleccion=-1,temporizador,temporizadorEntidad,consultaActual='',localesBusqueda=[],paginasLocales=[],remotasBusqueda=[],entidadActual=null;
+let frameSugerencias=0,envioPendiente='',ultimoEnvio='';
+function publicarSugerencias(datos){
+ envioPendiente=JSON.stringify(datos);
+ if(!frameSugerencias)frameSugerencias=requestAnimationFrame(()=>{
+  frameSugerencias=0;
+  if(envioPendiente!==ultimoEnvio){ultimoEnvio=envioPendiente;send('sug:show:'+envioPendiente)}
+ });
+}
+function cerrarSugerencias(){
+ if(frameSugerencias)cancelAnimationFrame(frameSugerencias);
+ frameSugerencias=0;envioPendiente='';ultimoEnvio='';send('sug:close');
+}
+function mostrarOpciones(q){
+ if(document.activeElement!==url||url.value.trim()!==q||consultaActual!==q)return;
+ const anterior=opciones[seleccion]?.valor, vistos=new Set(), nuevas=[];
+ const agregar=o=>{const k=o.valor.trim().toLocaleLowerCase();if(!k||vistos.has(k))return;vistos.add(k);nuevas.push(o)};
+ const direccion=/^(https?:\/\/|[^\s]+\.[^\s]+$)/i.test(q);
+ if(!direccion)agregar({valor:q,titulo:q,tipo:'actual'});
+ localesBusqueda.forEach(agregar);
+ if(entidadActual)agregar({valor:entidadActual.url,titulo:entidadActual.titulo,tipo:'entidad',icono:entidadActual.imagen,descripcion:entidadActual.descripcion});
+ remotasBusqueda.slice(0,5).forEach(s=>agregar({valor:s,titulo:s,tipo:'busqueda'}));
+ paginasLocales.slice(0,3).forEach(agregar);
+ opciones=nuevas;
+ seleccion=Math.max(0,opciones.findIndex(x=>x.valor===anterior));
+ const r=url.getBoundingClientRect();
+ publicarSugerencias({q,items:opciones,sel:seleccion,x:r.left,width:r.width});
+}
+function recibirLocales(q,datos){if(q!==consultaActual)return;[localesBusqueda,paginasLocales]=datos;mostrarOpciones(q)}
+function recibirSugerencias(q,lista){if(q!==consultaActual)return;remotasBusqueda=lista;mostrarOpciones(q)}
+function recibirEntidad(q,entidad){if(q!==consultaActual)return;entidadActual=entidad;mostrarOpciones(q)}
+function limpiarRemotas(){remotasBusqueda=[];entidadActual=null;if(consultaActual)mostrarOpciones(consultaActual)}
+url.addEventListener('input',()=>{
+ clearTimeout(temporizador);clearTimeout(temporizadorEntidad);const q=url.value.trim();
+ const coincide=o=>(o.titulo+' '+o.valor).toLocaleLowerCase().includes(q.toLocaleLowerCase());
+ consultaActual=q;opciones=[];seleccion=-1;localesBusqueda=localesBusqueda.filter(coincide);paginasLocales=paginasLocales.filter(coincide);
+ remotasBusqueda=remotasBusqueda.filter(s=>s.toLocaleLowerCase().startsWith(q.toLocaleLowerCase()));
+ if(entidadActual?.titulo.toLocaleLowerCase()!==q.toLocaleLowerCase())entidadActual=null;
+ if(!q){opciones=[];cerrarSugerencias();return}
+ mostrarOpciones(q);send('sug:local:'+JSON.stringify(q));
+ temporizador=setTimeout(()=>send('sug:query:'+JSON.stringify(q)),75);
+ temporizadorEntidad=setTimeout(()=>send('sug:entity:'+JSON.stringify(q)),400);
+});
+url.addEventListener('blur',()=>{clearTimeout(temporizador);clearTimeout(temporizadorEntidad);setTimeout(()=>{if(document.activeElement!==url)cerrarSugerencias()},600)});
+const estadosDescarga=new Map();
+function notificarDescarga(id,estado,ruta){
+ const anterior=estadosDescarga.get(id);estadosDescarga.set(id,estado);
+ if(anterior===estado)return;
+ const boton=$('downloads-nav');boton.dataset.unread='true';boton.title='Descargas · '+(ruta.split(/[\\/]/).pop()||'Archivo');
+ if(anterior||estado!=='En curso'||matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+ const r=boton.getBoundingClientRect(),f=document.createElement('span');f.className='download-flight';
+ f.innerHTML='<svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v5h4"/></svg>';
+ f.style.left=(r.left-85)+'px';f.style.top=(r.top+30)+'px';document.body.append(f);
+ const a=f.animate([{transform:'translate(0,0)',opacity:1},{transform:'translate(50px,-12px)',opacity:1},{transform:'translate(85px,-30px) scale(.35)',opacity:0}],{duration:650,easing:'ease-in-out'});
+ a.onfinish=()=>f.remove();
+}
 function maximizada(v){window.maximized=v;const b=$('maximize');b.classList.toggle('maximized',v);b.title=v?'Restaurar':'Maximizar';b.setAttribute('aria-label',b.title)}
 function enfocar(){url.focus();url.select()}
+function enfocarNueva(){url.value='';opciones=[];seleccion=-1;url.focus()}
 function actualizarApariencia(tema,fondo,tipo,fuente,acento){document.body.dataset.theme=tema;if(/^#[0-9a-fA-F]{6}$/.test(acento)){document.body.style.setProperty('--accent',acento);document.body.style.setProperty('--focus',acento)}}
 document.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>send(b.dataset.m));
+$('downloads-nav').addEventListener('click',()=>{$('downloads-nav').dataset.unread='false';$('downloads-nav').title='Descargas'});
 $('newtab').onclick=()=>send('nueva');
 $('brand').onclick=e=>{e.stopPropagation();send('menu:toggle')};
 $('rec').onclick=()=>send(cargando?'detener':'recargar');
-$('borrar').onclick=()=>{if(Date.now()-seguro<3000){send('borrar');$('borrar').innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg>'}else{seguro=Date.now();$('borrar').textContent='¿?'}setTimeout(()=>{$('borrar').innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>'},3000)};
-url.onkeydown=e=>{if(e.key==='Enter'){send('ir:'+url.value);url.blur()}};
+function pintarMarcadores(items){
+ const bar=$('bookmarks-bar');bar.replaceChildren();
+ if(!items.length){const hint=document.createElement('span');hint.className='empty-bookmarks';hint.textContent='Tus marcadores aparecerán aquí';bar.append(hint);return}
+ for(const [address,title,icon] of items){
+  const b=document.createElement('button');b.title=title+' · '+address;
+  const label=document.createElement('span');label.textContent=title||address;
+  b.append(iconoPagina(icon),label);b.onclick=()=>send('ir:'+address);bar.append(b)
+ }
+}
+url.onkeydown=e=>{
+ if(e.key==='ArrowDown'||e.key==='ArrowUp'){
+  if(!opciones.length)return;e.preventDefault();
+  seleccion=seleccion<0?(e.key==='ArrowDown'?0:opciones.length-1):(seleccion+(e.key==='ArrowDown'?1:-1)+opciones.length)%opciones.length;
+  send('sug:select:'+seleccion);return;
+ }
+ if(e.key==='Escape'){clearTimeout(temporizador);clearTimeout(temporizadorEntidad);opciones=[];seleccion=-1;cerrarSugerencias();return}
+ if(e.key==='Enter'){e.preventDefault();clearTimeout(temporizador);clearTimeout(temporizadorEntidad);send('ir:'+(opciones[seleccion]?.valor||url.value));opciones=[];seleccion=-1;url.blur();cerrarSugerencias()}
+};
 document.querySelectorAll('.drag-area').forEach(el=>{el.addEventListener('pointerdown',e=>{if(e.button===0)send('window:drag')});el.addEventListener('dblclick',()=>send('window:maximize'))});
 addEventListener('keydown',e=>{const k=e.key.toLowerCase();if(e.ctrlKey&&'ltw'.includes(k)){e.preventDefault();if(k==='l')enfocar();else send(k==='w'?'k:w':e.shiftKey?'k:T':'k:t')}});
 send('lista');
@@ -284,6 +382,10 @@ h1{margin:0;font-size:30px;font-weight:650;letter-spacing:-.6px}
 .search button{display:grid;place-items:center;width:36px;height:36px;border:0;border-radius:11px;background:var(--control-bg);color:var(--control-text);cursor:pointer}
 .search button:hover{background:var(--control-hover)}
 .search button svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#home-suggestions{position:absolute;left:24px;right:24px;z-index:3;padding:8px;border:1px solid var(--border);border-radius:14px;background:var(--canvas);box-shadow:0 12px 30px #0004}
+#home-suggestions button{display:block;width:100%;padding:9px 12px;text-align:left;border:0;border-radius:8px;background:transparent;color:var(--text);font:inherit;cursor:pointer}
+#home-suggestions button:hover,#home-suggestions button.selected{background:var(--surface-alt)}
+#home-suggestions[hidden]{display:none}
 .label{margin:36px 0 14px;color:var(--muted);font-size:12px;font-weight:600;letter-spacing:.08em;text-transform:uppercase}
 body[data-wallpaper-kind] .label{width:fit-content;padding:7px 10px;border:1px solid var(--wallpaper-panel-border);border-radius:9px;background:var(--wallpaper-panel);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
 .shortcuts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
@@ -309,6 +411,7 @@ body[data-theme="claro"] .tile .tile-icon{color:var(--accent)}
   <input name="q" type="search" aria-label="Buscar en la web" placeholder="Buscar en la web" autocomplete="off">
   <button type="submit" aria-label="Buscar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></button>
  </form>
+ <div id="home-suggestions" hidden></div>
   <p id="wallpaper-status" role="status" aria-live="polite" hidden></p>
  <p class="label">Accesos rápidos</p>
  <nav class="shortcuts" aria-label="Sitios frecuentes">
@@ -323,6 +426,26 @@ body[data-theme="claro"] .tile .tile-icon{color:var(--accent)}
   <script>
 function actualizarAccionBusqueda(plantilla){const form=document.getElementById('home-search'),input=form.querySelector('input[name=q]');form.onsubmit=e=>{e.preventDefault();location.href=plantilla.replace('{searchTerms}',encodeURIComponent(input.value.trim()))}}
 actualizarAccionBusqueda(__SEARCH_TEMPLATE__);
+const homeInput=document.querySelector('#home-search input'),homeList=document.getElementById('home-suggestions');
+let homeTimer,homeIndex=-1,homeOptions=[];
+function sugerenciasInicio(q,lista){
+ if(document.activeElement!==homeInput||homeInput.value.trim()!==q)return;
+ homeOptions=lista;homeIndex=-1;homeList.replaceChildren();homeList.hidden=!lista.length;
+ for(const item of lista){const b=document.createElement('button');b.type='button';b.textContent=item;b.onclick=()=>{homeInput.value=item;homeList.hidden=true;document.getElementById('home-search').requestSubmit()};homeList.append(b)}
+}
+homeInput.addEventListener('input',()=>{
+ clearTimeout(homeTimer);homeList.hidden=true;homeOptions=[];homeIndex=-1;
+ const q=homeInput.value.trim();if(q.length>=2)homeTimer=setTimeout(()=>{try{window.ipc.postMessage('home:suggest:'+JSON.stringify(q))}catch(_){}},75)
+});
+homeInput.addEventListener('blur',()=>{clearTimeout(homeTimer);setTimeout(()=>{homeList.hidden=true},200)});
+homeInput.addEventListener('keydown',e=>{
+ if(e.key==='Escape'){homeList.hidden=true;return}
+ if(homeList.hidden||!homeOptions.length)return;
+ if(e.key==='ArrowDown'||e.key==='ArrowUp'){
+  e.preventDefault();homeIndex=(homeIndex+(e.key==='ArrowDown'?1:-1)+homeOptions.length)%homeOptions.length;
+  [...homeList.children].forEach((b,i)=>b.classList.toggle('selected',i===homeIndex))
+ }else if(e.key==='Enter'&&homeIndex>=0){e.preventDefault();homeInput.value=homeOptions[homeIndex];homeList.hidden=true;document.getElementById('home-search').requestSubmit()}
+});
 const videoFondo=document.getElementById('wallpaper-video'), imagenFondo=document.getElementById('wallpaper-image'), estadoFondo=document.getElementById('wallpaper-status');
 let fuenteActiva='', solicitudFondo=0;
 function restaurarFondo(mensaje,solicitud){
@@ -435,7 +558,7 @@ body[data-theme="claro"]{color-scheme:light;--text:#172033;--muted:#4b596f;--acc
 const ATAJOS: &str = r#"addEventListener('keydown',e=>{const k=e.key.toLowerCase();
 if(e.isTrusted&&e.ctrlKey&&'ltw'.includes(k)){e.preventDefault();window.ipc.postMessage('k:'+(k==='t'&&e.shiftKey?'T':k))}},true);"#;
 
-const ALTO_BARRA: f64 = 90.0;
+const ALTO_BARRA: f64 = 125.0;
 const ANCHO_LATERAL: f64 = 260.0;
 const INICIO: &str = "about:blank";
 const AJUSTES: &str = "navegador://configuracion";
@@ -444,9 +567,18 @@ const EDGE_ADDONS_URL: &str = "https://microsoftedge.microsoft.com/addons/";
 enum Evento {
     Barra(String),
     Atajo(usize, String),
+    Media(usize, bool),
+    SugerenciasBusqueda(String, Vec<String>),
+    EntidadBusqueda(String, Option<sugerencias::Entidad>),
+    ConsultarSugerenciasInicio(usize, String),
+    SugerenciasInicio(usize, String, Vec<String>),
     Carga(usize, bool, String),
     Titulo(usize, String),
     Favicon(usize, Option<String>),
+    Descarga(downloads::Actualizacion),
+    FalloProceso(usize, i32),
+    Permisos(Result<Vec<permissions::Permiso>, String>),
+    PermisosCambiados(Result<(), String>),
     Nueva(String),
     Configuracion(usize, String),
     Actualizacion(Result<Option<updater::PendingUpdate>, String>),
@@ -462,7 +594,30 @@ enum Evento {
 }
 
 static PERFIL_ACTUAL: OnceLock<String> = OnceLock::new();
+fn privado() -> bool {
+    static PRIVADO: OnceLock<bool> = OnceLock::new();
+    *PRIVADO.get_or_init(|| std::env::args().any(|a| a == "--private-session"))
+}
+
+fn abrir_privado() -> std::io::Result<()> {
+    let carpeta =
+        std::env::temp_dir().join(format!("Navegador-privado-{:032x}", rand::random::<u128>()));
+    std::fs::create_dir(&carpeta)?;
+    let resultado = std::process::Command::new(std::env::current_exe()?)
+        .arg("--private-session")
+        .env("APPDATA", carpeta.join("roaming"))
+        .env("LOCALAPPDATA", carpeta.join("local"))
+        .status();
+    for _ in 0..5 {
+        if std::fs::remove_dir_all(&carpeta).is_ok() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+    resultado.map(|_| ())
+}
 static BLOQUEADOR_ACTIVO: AtomicBool = AtomicBool::new(true);
+static CONSULTA_SUGERENCIAS: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Buscador {
@@ -543,6 +698,12 @@ impl Buscador {
     }
 }
 
+fn consulta_historial(url: &str, actual: &Buscador) -> Option<String> {
+    std::iter::once(actual.clone())
+        .chain([Buscador::google(), Buscador::duckduckgo()])
+        .find_map(|motor| omnibox::consulta_buscador(url, motor.accion()))
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Tema {
     #[default]
@@ -578,11 +739,113 @@ struct Pestana {
     fallo: bool,
 }
 
+// Conserva únicamente los iconos de las pestañas abiertas de este perfil.
+fn favicon_guardable(valor: &str) -> bool {
+    valor.len() <= 4096
+        && url::Url::parse(valor).is_ok_and(|u| {
+            matches!(u.scheme(), "http" | "https")
+                && u.username().is_empty()
+                && u.password().is_none()
+        })
+}
+
+fn imagen_favicon_guardable(valor: &str) -> bool {
+    const PREFIJO: &str = "data:image/png;base64,";
+    valor.strip_prefix(PREFIJO).is_some_and(|datos| {
+        datos.len() <= 350_000
+            && STANDARD
+                .decode(datos)
+                .is_ok_and(|png| png.starts_with(b"\x89PNG\r\n\x1a\n"))
+    })
+}
+
+fn leer_favicons_sesion() -> std::collections::HashMap<String, String> {
+    let datos = fs::read(carpeta().join("favicons-sesion.json")).unwrap_or_default();
+    let mut iconos: std::collections::HashMap<String, String> =
+        serde_json::from_slice(&datos).unwrap_or_default();
+    iconos.retain(|pagina, icono| favicon_guardable(pagina) && imagen_favicon_guardable(icono));
+    iconos
+}
+
+fn guardar_favicons_sesion(pestanas: &[Pestana]) {
+    if privado() {
+        return;
+    }
+    let iconos: std::collections::HashMap<&str, &str> = pestanas
+        .iter()
+        .filter_map(|p| {
+            let icono = p.favicon.as_deref()?;
+            (favicon_guardable(&p.url) && imagen_favicon_guardable(icono))
+                .then_some((p.url.as_str(), icono))
+        })
+        .collect();
+    if let Ok(datos) = serde_json::to_vec(&iconos)
+        && let Err(error) = fs::write(carpeta().join("favicons-sesion.json"), datos)
+    {
+        eprintln!("No se pudieron guardar los favicons de sesión: {error}");
+    }
+}
+
+fn borrar_favicons_sesion() {
+    let _ = fs::remove_file(carpeta().join("favicons-sesion.json"));
+}
+
+fn registrar_recuperacion(vista: &WebView, proxy: &EventLoopProxy<Evento>, id: usize) {
+    let web = vista.webview();
+    let proxy = proxy.clone();
+    let handler = ProcessFailedEventHandler::create(Box::new(move |_, args| {
+        if let Some(args) = args {
+            let mut tipo = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+            unsafe {
+                args.ProcessFailedKind(&mut tipo)?;
+            }
+            if tipo == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED
+                || tipo == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED
+            {
+                let _ = proxy.send_event(Evento::FalloProceso(id, tipo.0));
+            }
+        }
+        Ok(())
+    }));
+    if let Err(error) = unsafe { web.add_ProcessFailed(&handler, &mut Default::default()) } {
+        eprintln!("No se pudo observar el fallo de WebView2: {error}");
+    }
+}
+
 fn enviar_favicon(webview: &ICoreWebView2_15, proxy: &EventLoopProxy<Evento>, id: usize) {
-    let mut uri = PWSTR::null();
-    if unsafe { webview.FaviconUri(&mut uri) }.is_ok() {
-        let uri = take_pwstr(uri);
-        let _ = proxy.send_event(Evento::Favicon(id, (!uri.is_empty()).then_some(uri)));
+    let proxy = proxy.clone();
+    let handler = GetFaviconCompletedHandler::create(Box::new(move |resultado, stream| {
+        if resultado.is_err() {
+            return Ok(());
+        }
+        let mut png = Vec::new();
+        if let Some(stream) = stream {
+            let mut buffer = [0u8; 8192];
+            loop {
+                let mut leidos = 0;
+                let status = unsafe {
+                    stream.Read(
+                        buffer.as_mut_ptr().cast(),
+                        buffer.len() as u32,
+                        Some(&mut leidos),
+                    )
+                };
+                if status.is_err() || leidos == 0 || png.len() + leidos as usize > 262_144 {
+                    break;
+                }
+                png.extend_from_slice(&buffer[..leidos as usize]);
+            }
+        }
+        let imagen = png
+            .starts_with(b"\x89PNG\r\n\x1a\n")
+            .then(|| format!("data:image/png;base64,{}", STANDARD.encode(png)));
+        let _ = proxy.send_event(Evento::Favicon(id, imagen));
+        Ok(())
+    }));
+    if let Err(error) =
+        unsafe { webview.GetFavicon(COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG, &handler) }
+    {
+        eprintln!("No se pudo obtener la imagen del favicon: {error}");
     }
 }
 
@@ -614,6 +877,72 @@ fn suspender(vista: &WebView) {
         let manejador = TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(())));
         // SAFETY: mismo hilo que creó el WebView.
         let _ = unsafe { w3.TrySuspend(&manejador) };
+    }
+}
+
+const ESPERA_SUSPENSION: std::time::Duration = std::time::Duration::from_secs(20);
+const OBSERVAR_MEDIA: &str = r#"(() => {
+ const report = () => {
+  const playing = [...document.querySelectorAll('video,audio')].some(m => !m.paused && !m.ended && m.readyState > 1);
+  try { window.ipc.postMessage('media:' + (playing ? '1' : '0')); } catch (_) {}
+ };
+ for (const event of ['playing','pause','ended','emptied']) document.addEventListener(event, report, true);
+})()"#;
+
+// Si el runtime no permite consultar el audio, se conserva la vista activa.
+fn puede_suspender(vista: &WebView, descargas_activas: bool) -> bool {
+    if descargas_activas {
+        return false;
+    }
+    let Ok(w8) = vista.webview().cast::<ICoreWebView2_8>() else {
+        return false;
+    };
+    let mut audio = Default::default();
+    unsafe { w8.IsDocumentPlayingAudio(&mut audio).is_ok() && !audio.as_bool() }
+}
+
+fn visibilidad_pestana(
+    vista: &WebView,
+    visible: bool,
+    estado: &mut bool,
+    id: usize,
+    pendientes: &mut HashMap<usize, std::time::Instant>,
+    pagina: Rect,
+) {
+    if *estado == visible {
+        return;
+    }
+    if visible {
+        let seguia_activa = pendientes.remove(&id).is_some();
+        let _ = vista.set_bounds(pagina);
+        if seguia_activa {
+            *estado = true;
+        } else {
+            visibilidad(vista, true, estado);
+        }
+    } else {
+        *estado = false;
+        // Mantiene el controlador visible fuera del área cliente mientras puede haber media.
+        // Ocultarlo inmediatamente cambia la visibilidad de la página y puede pausar el vídeo.
+        colocar_fuera_de_vista(vista, pagina);
+        pendientes.insert(id, std::time::Instant::now() + ESPERA_SUSPENSION);
+    }
+}
+
+fn colocar_fuera_de_vista(vista: &WebView, pagina: Rect) {
+    let _ = vista.set_bounds(Rect {
+        position: PhysicalPosition::new(-32000, -32000).into(),
+        size: pagina.size,
+    });
+}
+
+fn ajustar_pestana(tab: &Pestana, pagina: Rect) {
+    if let Some(vista) = &tab.vista {
+        if tab.visible {
+            let _ = vista.set_bounds(pagina);
+        } else {
+            colocar_fuera_de_vista(vista, pagina);
+        }
     }
 }
 
@@ -691,6 +1020,45 @@ fn lateral_bounds(window: &Window) -> Rect {
             total.height.saturating_sub(alto),
         )
         .into(),
+    }
+}
+
+fn popup_bounds(window: &Window) -> Rect {
+    let total = window.inner_size();
+    let scale = window.scale_factor();
+    let top = alto_barra(total.height, scale);
+    let width = ((360.0 * scale) as u32).min(total.width);
+    let height = ((410.0 * scale) as u32).min(total.height.saturating_sub(top));
+    Rect {
+        position: PhysicalPosition::new(
+            total.width.saturating_sub(width + (8.0 * scale) as u32) as i32,
+            top as i32,
+        )
+        .into(),
+        size: PhysicalSize::new(width, height).into(),
+    }
+}
+
+fn sugerencias_bounds(window: &Window, x: f64, width: f64, items: &serde_json::Value) -> Rect {
+    let total = window.inner_size();
+    let escala = window.scale_factor();
+    let ancho = ((width * escala).max(1.0) as u32).min(total.width);
+    let izquierda = ((x * escala).max(0.0) as u32).min(total.width.saturating_sub(ancho));
+    let lista = items.as_array().map(Vec::as_slice).unwrap_or(&[]);
+    let filas: usize = lista
+        .iter()
+        .map(|item| if item["tipo"] == "entidad" { 50 } else { 36 })
+        .sum();
+    let encabezado = if lista.iter().any(|item| item["tipo"] == "pagina") {
+        26
+    } else {
+        0
+    };
+    let alto = ((14 + filas + encabezado) as f64 * escala) as u32;
+    let arriba = ((90.0 * escala).round() as u32).min(total.height);
+    Rect {
+        position: PhysicalPosition::new(izquierda as i32, arriba as i32).into(),
+        size: PhysicalSize::new(ancho, alto.min(total.height.saturating_sub(arriba))).into(),
     }
 }
 
@@ -804,15 +1172,19 @@ fn crear_vista(
     url: &str,
     panel_abierto: bool,
 ) -> wry::Result<WebView> {
+    let inicio_vista = std::time::Instant::now();
+    let (autofill, passwords) = preferencias_vista();
     let (p1, p2, p3, p4) = (proxy.clone(), proxy.clone(), proxy.clone(), proxy.clone());
     let es_configuracion = url == AJUSTES;
+    let es_inicio = url == INICIO;
+    let token_inicio = token_fondo.to_string();
     let configuracion_activa = Rc::new(Cell::new(es_configuracion));
     let configuracion_ipc = configuracion_activa.clone();
     let configuracion_carga = configuracion_activa.clone();
     let mut builder = WebViewBuilder::new()
         // Reutiliza el entorno de la barra: un solo proceso navegador, caché y cookies compartidos.
         .with_environment(entorno.clone())
-        .with_general_autofill_enabled(cargar_booleano("autofill", true))
+        .with_general_autofill_enabled(autofill)
         .with_bounds(areas(window, panel_abierto).1);
     if url == INICIO {
         let directorio_fondos = carpeta().join("Fondos");
@@ -886,12 +1258,26 @@ fn crear_vista(
     let vista = builder
         .with_hotkeys_zoom(true)
         .with_initialization_script(ATAJOS)
+        .with_initialization_script(OBSERVAR_MEDIA)
         // Filtra los anuncios de YouTube en la propia pagina, tambien dentro de iframes.
         .with_initialization_script_for_main_only(include_str!("youtube.js"), false)
         // Solo la página local de configuración puede enviar cambios; las páginas web solo atajos.
         .with_ipc_handler(move |m| {
-            if let Some(k) = m.body().strip_prefix("k:") {
+            if es_inicio
+                && es_inicio_interno(&m.uri().to_string(), &token_inicio)
+                && m.body().starts_with("home:suggest:")
+            {
+                if let Ok(q) = serde_json::from_str::<String>(&m.body()[13..]) {
+                    let _ = p1.send_event(Evento::ConsultarSugerenciasInicio(id, q));
+                }
+            } else if m.body() == "popup:dismiss" {
+                let _ = p1.send_event(Evento::Barra("popup:close".into()));
+            } else if let Some(k) = m.body().strip_prefix("k:") {
                 let _ = p1.send_event(Evento::Atajo(id, k.to_string()));
+            } else if let Some(value) = m.body().strip_prefix("media:") {
+                if matches!(value, "0" | "1") {
+                    let _ = p1.send_event(Evento::Media(id, value == "1"));
+                }
             } else if configuracion_ipc.get() && m.uri().to_string() == "about:blank" {
                 let _ = p1.send_event(Evento::Configuracion(id, m.body().clone()));
             }
@@ -910,14 +1296,12 @@ fn crear_vista(
             NewWindowResponse::Deny
         })
         .build_as_child(window)?;
-    if let Err(error) = configurar_opciones_formularios(
-        &vista,
-        cargar_booleano("autofill", true),
-        cargar_booleano("password_save", false),
-    ) {
+    if let Err(error) = configurar_opciones_formularios(&vista, autofill, passwords) {
         eprintln!("No se pudo configurar el guardado de contraseñas: {error}");
     }
     registrar_favicon(&vista, proxy, id);
+    registrar_recuperacion(&vista, proxy, id);
+    downloads::registrar(&vista, proxy);
     // Primero el bloqueador y después la carga, para filtrar desde el inicio.
     if let Err(e) = bloquear(&vista, motor.clone()) {
         eprintln!("No se pudo activar el bloqueador: {e}");
@@ -925,7 +1309,37 @@ fn crear_vista(
     if url != INICIO && url != AJUSTES {
         vista.load_url(url)?;
     }
+    medir_pestanas("crear_vista", inicio_vista, 1);
     Ok(vista)
+}
+
+// Las mediciones son locales y optativas. No se registran direcciones ni datos privados.
+fn medir_pestanas(operacion: &str, inicio: std::time::Instant, cantidad: usize) {
+    use std::io::Write;
+    use std::sync::Mutex;
+    static ARCHIVO: OnceLock<Option<Mutex<fs::File>>> = OnceLock::new();
+    if privado() {
+        return;
+    }
+    let archivo = ARCHIVO.get_or_init(|| {
+        if std::env::var_os("NAVEGADOR_MEDIR_PESTANAS").as_deref()
+            != Some(std::ffi::OsStr::new("1"))
+        {
+            return None;
+        }
+        fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(carpeta().join("rendimiento-pestanas.csv"))
+            .ok()
+            .map(Mutex::new)
+    });
+    if let Some(archivo) = archivo
+        && let Ok(mut archivo) = archivo.lock()
+    {
+        let microsegundos = inicio.elapsed().as_micros();
+        let _ = writeln!(archivo, "{operacion},{microsegundos},{cantidad}");
+    }
 }
 
 // Crea el WebView de una pestaña solo cuando se necesita (al restaurar, las inactivas esperan).
@@ -1085,6 +1499,7 @@ fn snapshot_extension(
     Ok(InstalledExtension {
         id,
         name,
+        icon: metadata.and_then(extensions::extension_icon),
         enabled: enabled.as_bool(),
         source: metadata.map(|record| record.source.clone()),
         version: metadata.map(|record| record.version.clone()),
@@ -1443,6 +1858,24 @@ fn cargar_booleano(clave: &str, valor_por_defecto: bool) -> bool {
     }
 }
 
+thread_local! {
+    static PREFERENCIAS_VISTA: Cell<Option<(bool, bool)>> = const { Cell::new(None) };
+}
+
+fn preferencias_vista() -> (bool, bool) {
+    PREFERENCIAS_VISTA.with(|cache| {
+        if let Some(valor) = cache.get() {
+            return valor;
+        }
+        let valor = (
+            cargar_booleano("autofill", true),
+            cargar_booleano("password_save", false),
+        );
+        cache.set(Some(valor));
+        valor
+    })
+}
+
 fn message_bool(message: &str, key: &str) -> Option<bool> {
     match message.strip_prefix(&format!("{key}:"))? {
         "true" => Some(true),
@@ -1509,7 +1942,9 @@ fn guardar_valores_configuracion(valores: &[(&str, &str)]) -> std::io::Result<()
             .iter()
             .map(|(clave, valor)| format!("{clave}={valor}")),
     );
-    fs::write(ruta, format!("{}\n", lineas.join("\n")))
+    fs::write(ruta, format!("{}\n", lineas.join("\n")))?;
+    PREFERENCIAS_VISTA.with(|cache| cache.set(None));
+    Ok(())
 }
 
 fn cargar_buscador() -> Buscador {
@@ -1712,6 +2147,9 @@ fn leer(nombre: &str) -> Vec<(String, String)> {
 }
 
 fn guardar(nombre: &str, datos: &[(String, String)]) {
+    if privado() && matches!(nombre, "historial.txt" | "sesion.txt") {
+        return;
+    }
     let texto: String = datos
         .iter()
         .map(|(u, t)| format!("{u}\t{}\n", t.replace(['\n', '\r', '\t'], " ")))
@@ -1721,12 +2159,30 @@ fn guardar(nombre: &str, datos: &[(String, String)]) {
     }
 }
 
-fn pares(datos: &[(String, String)]) -> String {
-    let l: Vec<String> = datos
+fn guardar_estado_sesion(pestanas: &[Pestana]) {
+    let abiertas: Vec<_> = pestanas
         .iter()
-        .map(|(u, t)| format!("[{},{}]", cadena_js(u), cadena_js(t)))
+        .map(|t| (t.url.clone(), t.titulo.clone()))
         .collect();
-    format!("[{}]", l.join(","))
+    guardar("sesion.txt", &abiertas);
+    guardar_favicons_sesion(pestanas);
+}
+
+fn guardar_al_cerrar(
+    pestanas: &[Pestana],
+    historial: &[(String, String)],
+    visitas: &HashMap<String, omnibox::Visita>,
+    ruta_visitas: &std::path::Path,
+    sesion_pendiente: bool,
+    visitas_pendientes: bool,
+) {
+    if sesion_pendiente {
+        guardar_estado_sesion(pestanas);
+    }
+    if visitas_pendientes && !privado() {
+        omnibox::guardar(ruta_visitas, visitas);
+        guardar("historial.txt", historial);
+    }
 }
 
 // Dirección si parece una; si no, búsqueda con el motor elegido.
@@ -1810,6 +2266,20 @@ fn icono_ventana() -> Result<Icon, Box<dyn std::error::Error>> {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if std::env::args().any(|a| a == "--private") && !privado() {
+        abrir_privado()?;
+        return Ok(());
+    }
+    if !privado() && updater::installed_location() {
+        match updater::download_latest() {
+            Ok(Some(update)) => match updater::launch_silent(&update) {
+                Ok(()) => return Ok(()),
+                Err(error) => eprintln!("No se pudo iniciar la actualización: {error}"),
+            },
+            Ok(None) => {}
+            Err(error) => eprintln!("No se pudo comprobar la actualización: {error}"),
+        }
+    }
     let mut perfiles = profiles::load_or_create_default()?;
     let perfil_id = profiles::profile_from_args()
         .filter(|id| perfiles.iter().any(|perfil| &perfil.id == id))
@@ -1844,7 +2314,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         rand::random::<u128>()
     );
     let mut fondo_personalizado = cargar_fondo_personalizado(&token_fondo);
-    let html_barra = render_barra(tema);
+    let html_barra = if privado() {
+        render_barra(tema).replace("Navegador</strong>", "Navegador privado</strong>")
+    } else {
+        render_barra(tema)
+    };
     let html_lateral = render_lateral(tema, fondo);
     let directorio_extensiones = app_local_data_dir.join("Extensiones");
     let ruta_registro_extensiones = app_local_data_dir.join("extensiones.json");
@@ -1894,7 +2368,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
     let motor = Rc::new(cargar_filtros());
     let mut historial = leer("historial.txt");
+    let ruta_visitas = carpeta().join("visitas-sugerencias.json");
+    let mut visitas = if privado() {
+        HashMap::new()
+    } else {
+        omnibox::cargar(&ruta_visitas)
+    };
+    if privado() {
+        historial.clear();
+    }
+    for (url, _) in &historial {
+        let visita = visitas.entry(url.clone()).or_default();
+        if visita.consulta.is_none() {
+            visita.consulta = consulta_historial(url, &buscador);
+        }
+    }
     let mut marcadores = leer("marcadores.txt");
+    let mut favicons_marcadores: HashMap<String, String> = serde_json::from_slice(
+        &fs::read(carpeta().join("favicons-marcadores.json")).unwrap_or_default(),
+    )
+    .unwrap_or_default();
+    favicons_marcadores
+        .retain(|url, icono| favicon_guardable(url) && imagen_favicon_guardable(icono));
     let mut fuentes_migracion: Vec<migration::SourceProfile> = Vec::new();
     let mut sesion = leer("sesion.txt");
     if cargar_valor_configuracion("inicio")
@@ -1910,6 +2405,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         sesion.push((INICIO.into(), "Nueva pestaña".into()));
     }
     let mut panel_abierto = false;
+    let favicons_sesion = leer_favicons_sesion();
     // Las pestañas restauradas se crean sin WebView; solo la activa se carga al arrancar.
     let mut pestanas: Vec<Pestana> = sesion
         .into_iter()
@@ -1917,23 +2413,35 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map(|(id, (url, titulo))| Pestana {
             id,
             vista: None,
+            favicon: favicons_sesion.get(&url).cloned(),
             url,
             titulo: if titulo.trim().is_empty() {
                 "Nueva pestaña".into()
             } else {
                 titulo
             },
-            favicon: None,
             cargando: false,
             visible: false,
             fallo: false,
         })
         .collect();
     let mut siguiente = pestanas.len();
+    let mut descargas: Vec<downloads::Actualizacion> = Vec::new();
+    let mut ultima_barra_marcadores = String::new();
+    let mut suspensiones_pendientes: HashMap<usize, std::time::Instant> = HashMap::new();
+    let mut media_activa: std::collections::HashSet<usize> = std::collections::HashSet::new();
+    let mut recuperaciones: HashMap<usize, (std::time::Instant, u8)> = HashMap::new();
     let mut activa = 0; // posición en la lista
     let mut cerradas: Vec<String> = Vec::new();
     let mut barra_visible = true;
     let mut lateral_visible = false;
+    let mut popup: Option<(WebView, &'static str)> = None;
+    let mut privado_enlinea = false;
+    let mut opciones_popup = String::from("[]");
+    let mut consulta_popup = String::new();
+    let mut seleccion_popup = 0usize;
+    let mut geometria_popup: Option<(u64, u64, usize, u32, u32)> = None;
+    let mut sugerencias_visibles = false;
     let mut minimizada = window.is_minimized();
     let mut actualizacion_pendiente = None;
     let mut extension_pendiente: Option<PendingExtension> = None;
@@ -1954,21 +2462,77 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     for (i, t) in pestanas.iter_mut().enumerate() {
         if let Some(v) = &t.vista {
-            visibilidad(v, i == activa && !minimizada, &mut t.visible);
+            visibilidad_pestana(
+                v,
+                i == activa && !minimizada,
+                &mut t.visible,
+                t.id,
+                &mut suspensiones_pendientes,
+                areas(&window, panel_abierto).1,
+            );
         }
     }
 
+    let mut ultima_pestana_visible = pestanas[activa].visible.then_some(pestanas[activa].id);
+    let mut ultimo_titulo_ventana = String::new();
+    let mut ultimo_render_barra = String::new();
+    let mut ultimo_maximizado = None;
+    let mut guardado_pendiente: Option<std::time::Instant> = None;
+    let mut visitas_pendientes = false;
     event_loop.run(move |event, _, control_flow| {
-        *control_flow = ControlFlow::Wait;
+        let inicio_pestana = match &event {
+            Event::UserEvent(Evento::Barra(m)) if m.starts_with("ver:") || m == "nueva" || m == "k:t" => Some(std::time::Instant::now()),
+            Event::UserEvent(Evento::Atajo(_, k)) if k == "t" => Some(std::time::Instant::now()),
+            _ => None,
+        };
+        *control_flow = suspensiones_pendientes.values().copied().chain(guardado_pendiente)
+            .min().map_or(ControlFlow::Wait, ControlFlow::WaitUntil);
         let mut abrir: Option<String> = None;
+        let mut enfocar_nueva = false;
         let mut abrir_multiples: Vec<String> = Vec::new();
         let mut cerrar: Option<usize> = None;
-        let mut sugerencias = false;
         let mut refrescar = false;
         let mut guardar_sesion = false;
+        let mut guardar_visitas = false;
         let mut iniciar_actualizacion = false;
         let mut cambiar_areas = false;
+        let redimension = matches!(&event, Event::WindowEvent { event: WindowEvent::Resized(_), .. });
         match event {
+            Event::NewEvents(_) => {
+                let ahora = std::time::Instant::now();
+                if !guardado_pendiente.is_some_and(|t| t <= ahora)
+                    && !suspensiones_pendientes.values().any(|t| *t <= ahora) { return; }
+            }
+            Event::UserEvent(Evento::ConsultarSugerenciasInicio(id, q)) => {
+                if privado() && !privado_enlinea { return; }
+                let motor = buscador.id.clone();
+                let proxy = proxy.clone();
+                std::thread::spawn(move || {
+                    let lista = sugerencias::consultar(&motor, &q);
+                    let _ = proxy.send_event(Evento::SugerenciasInicio(id, q, lista));
+                });
+            }
+            Event::UserEvent(Evento::SugerenciasInicio(id, q, lista)) => {
+                if privado() && !privado_enlinea { return; }
+                if let Some(tab) = pestanas.iter().find(|t| t.id == id && t.url == INICIO)
+                    && let Some(vista) = &tab.vista {
+                    let json = serde_json::to_string(&lista).unwrap_or_else(|_| "[]".into());
+                    let _ = vista.evaluate_script(&format!("sugerenciasInicio({}, {json})", cadena_js(&q)));
+                }
+            }
+            Event::UserEvent(Evento::SugerenciasBusqueda(q, lista)) => {
+                if privado() && !privado_enlinea { return; }
+                let json = serde_json::to_string(&lista).unwrap_or_else(|_| "[]".into());
+                let _ = barra.evaluate_script(&format!("recibirSugerencias({}, {json})", cadena_js(&q)));
+            }
+            Event::UserEvent(Evento::EntidadBusqueda(q, entidad)) => {
+                if privado() && !privado_enlinea { return; }
+                let json = serde_json::to_string(&entidad).unwrap_or_else(|_| "null".into());
+                let _ = barra.evaluate_script(&format!("recibirEntidad({}, {json})", cadena_js(&q)));
+            }
+            Event::UserEvent(Evento::Media(id, playing)) => {
+                if playing { media_activa.insert(id); } else { media_activa.remove(&id); }
+            }
             Event::UserEvent(Evento::Nueva(u)) => {
                 abrir = Some(u);
                 refrescar = true;
@@ -1994,7 +2558,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     match guardar_valor_configuracion("bloqueador", if enabled {"true"} else {"false"}) { Ok(()) => (true, if enabled {"Bloqueo activado.".into()} else {"Bloqueo desactivado.".into()}), Err(e) => (false, format!("No se pudo guardar la preferencia: {e}")) }
                 } else if mensaje == "borrar" {
                     if let Some(view)=pestanas.iter().find(|tab|tab.id==id).and_then(|tab|tab.vista.as_ref()){let _=view.clear_all_browsing_data();}
-                    historial.clear();guardar("historial.txt",&historial);
+                    historial.clear();visitas.clear();if !privado(){omnibox::guardar(&ruta_visitas,&visitas);}guardar("historial.txt",&historial);borrar_favicons_sesion();
                     (true,"Historial, caché y cookies borrados para este perfil.".into())
                 } else if let Some(section)=mensaje.strip_prefix("config:sidebar:").filter(|id|matches!(*id,"appearance"|"data")) {
                     panel_abierto=true;let (bar_bounds,page_bounds)=areas(&window,true);let _=barra.set_bounds(bar_bounds);let _=lateral.set_bounds(lateral_bounds(&window));for tab in &pestanas{if let Some(view)=&tab.vista{let _=view.set_bounds(page_bounds);}}let _=lateral.set_visible(true);let _=barra.evaluate_script("menuExpanded(true)");let _=lateral.evaluate_script(&format!("abrirSeccion('{}')",section));
@@ -2032,19 +2596,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     Ok(Some(update)) => {
                         let version = update.version.clone();
                         actualizacion_pendiente = Some(update);
-                        let _ = barra.evaluate_script(&format!(
-                            "actualizacionDisponible({})",
+                        let _ = lateral.evaluate_script(&format!(
+                            "actualizacionEstado('available',{})",
                             cadena_js(&version)
                         ));
                     }
                     Ok(None) => {
                         actualizacion_pendiente = None;
-                        let _ = barra.evaluate_script("actualizacionNoDisponible()");
+                        let _ = lateral.evaluate_script("actualizacionEstado('current','')");
                     }
                     Err(error) => {
                         actualizacion_pendiente = None;
-                        let _ = barra
-                            .evaluate_script(&format!("errorActualizacion({})", cadena_js(&error)));
+                        let _ = lateral
+                            .evaluate_script(&format!("actualizacionEstado('error',{})", cadena_js(&error)));
                     }
                 }
                 return;
@@ -2129,6 +2693,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return;
             }
             Event::UserEvent(Evento::ExtensionList(resultado)) => {
+                if let Some((vista, "extensiones")) = &popup {
+                    match &resultado {
+                        Ok(items) => if let Ok(json) = serde_json::to_string(items) {
+                            let _ = vista.evaluate_script(&format!("listaExtensiones({json})"));
+                        },
+                        Err(error) => { let _ = vista.evaluate_script(&format!("estado({})", cadena_js(error))); }
+                    }
+                }
                 match resultado {
                     Ok(extensiones) => match serde_json::to_string(&extensiones) {
                         Ok(json) => {
@@ -2265,6 +2837,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return;
             }
             Event::UserEvent(Evento::Carga(id, cargando, u)) => {
+                if cargando { media_activa.remove(&id); }
                 if let Some(t) = pestanas.iter_mut().find(|t| t.id == id) {
                     t.cargando = cargando;
                     if cargando && url_pestana(&t.url, &u, &token_fondo).is_some() {
@@ -2275,27 +2848,79 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         guardar_sesion = true;
                     }
                     refrescar = true;
-                    if !cargando && !t.visible {
-                        // Si la suspensión falló mientras cargaba, se reintenta al terminar.
-                        if let Some(v) = &t.vista {
-                            suspender(v);
-                        }
-                    }
-                    if !cargando && u.starts_with("http") && !es_inicio_interno(&u, &token_fondo) {
+                    if !privado() && !cargando && u.starts_with("http") && !es_inicio_interno(&u, &token_fondo) {
+                        let visita = visitas.entry(u.clone()).or_default();
+                        visita.veces = visita.veces.saturating_add(1);
+                        visita.ultima = omnibox::ahora();
+                        visita.consulta = consulta_historial(&u, &buscador);
+                        if t.favicon.is_some() { visita.icono = t.favicon.clone(); }
                         historial.retain(|h| h.0 != u);
                         historial.insert(0, (u, t.titulo.clone()));
                         historial.truncate(500);
-                        guardar("historial.txt", &historial);
-                        sugerencias = true;
+                        visitas.retain(|url, _| historial.iter().any(|(u,_)| u == url));
+                        guardar_visitas = true;
+                    }
+                }
+            }
+            Event::UserEvent(Evento::Permisos(resultado)) => {
+                match resultado {
+                    Ok(lista) => if let Ok(json) = serde_json::to_string(&lista) {
+                        let _ = lateral.evaluate_script(&format!("mostrarPermisos({json})"));
+                    },
+                    Err(error) => { let _ = lateral.evaluate_script(&format!("estadoPermisos({})", cadena_js(&error))); }
+                }
+            }
+            Event::UserEvent(Evento::PermisosCambiados(resultado)) => {
+                let mensaje = resultado.err().unwrap_or_else(|| "Permiso actualizado.".into());
+                let _ = lateral.evaluate_script(&format!("estadoPermisos({})", cadena_js(&mensaje)));
+                let _ = permissions::listar(&barra, &proxy);
+            }
+            Event::UserEvent(Evento::FalloProceso(id, tipo)) => {
+                if let Some(tab) = pestanas.iter_mut().find(|t| t.id == id) {
+                    let ahora = std::time::Instant::now();
+                    let intento = recuperaciones.entry(id).or_insert((ahora, 0));
+                    if ahora.duration_since(intento.0) > std::time::Duration::from_secs(30) {
+                        *intento = (ahora, 0);
+                    }
+                    intento.1 = intento.1.saturating_add(1);
+                    eprintln!("Fallo de WebView2 en pestaña {id}, tipo {tipo}, intento {}", intento.1);
+                    tab.vista = None;
+                    tab.visible = false;
+                    tab.cargando = false;
+                    tab.fallo = intento.1 > 2;
+                    if tab.fallo { tab.titulo = "Error de WebView2 · selecciona para reintentar".into(); }
+                    refrescar = true;
+                }
+            }
+            Event::UserEvent(Evento::Descarga(actualizacion)) => {
+                if let Ok(json) = serde_json::to_string(&(actualizacion.id, actualizacion.estado, &actualizacion.ruta)) {
+                    let _ = barra.evaluate_script(&format!("notificarDescarga(...{json})"));
+                }
+                if let Some(actual) = descargas.iter_mut().find(|d| d.id == actualizacion.id) {
+                    *actual = actualizacion;
+                } else {
+                    descargas.insert(0, actualizacion);
+                }
+                descargas.truncate(100);
+                if let Ok(json) = serde_json::to_string(&descargas) {
+                    let _ = lateral.evaluate_script(&format!("mostrarDescargas({json})"));
+                    if let Some((vista, "descargas")) = &popup {
+                        let _ = vista.evaluate_script(&format!("listaDescargas({json})"));
                     }
                 }
             }
             Event::UserEvent(Evento::Favicon(id, favicon)) => {
+                if !privado() && let Some(tab) = pestanas.iter().find(|t| t.id == id)
+                    && let Some(visita) = visitas.get_mut(&tab.url) && favicon.is_some() {
+                    visita.icono = favicon.clone();
+                    guardar_visitas = true;
+                }
                 if let Some(t) = pestanas.iter_mut().find(|t| t.id == id)
                     && t.favicon != favicon
                 {
                     t.favicon = favicon;
                     refrescar = true;
+                    guardar_sesion = true;
                 }
             }
             Event::UserEvent(Evento::Titulo(id, titulo)) => {
@@ -2321,11 +2946,240 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             Event::UserEvent(Evento::Barra(m)) => {
+                if !matches!(m.as_str(), "descargas:abrir" | "descargas:panel" | "ext:panel" | "popup:ready")
+                    && !m.starts_with("sug:")
+                    && !m.starts_with("ext:toggle:") && !m.starts_with("descargas:mostrar:")
+                    && !matches!(m.as_str(), "descargas:carpeta" | "descargas:predeterminada") {
+                    popup = None;
+                }
                 refrescar = true;
                 let t = &pestanas[activa];
                 // SAFETY (GoBack, GoForward, Stop): mismo hilo que creó el WebView.
                 match m.as_str() {
+                    "privado:abrir" => {
+                        if let Ok(exe) = std::env::current_exe() {
+                            let _ = std::process::Command::new(exe).arg("--private").spawn();
+                        }
+                    }
+                    "privado:enlinea:true" | "privado:enlinea:false" => {
+                        if privado() {
+                            privado_enlinea = m == "privado:enlinea:true";
+                            if !privado_enlinea {
+                                popup = None;
+                                let _ = barra.evaluate_script("limpiarRemotas()");
+                            }
+                        }
+                    }
+                    s if s.starts_with("sug:local:") => {
+                        CONSULTA_SUGERENCIAS.fetch_add(1, Ordering::Relaxed);
+                        if let Ok(q) = serde_json::from_str::<String>(&s[10..]) {
+                            let (busquedas, paginas) = omnibox::locales(&q, &historial, &marcadores,
+                                &visitas, &favicons_marcadores, omnibox::ahora());
+                            let json = serde_json::to_string(&(busquedas, paginas)).unwrap_or_else(|_| "[[],[]]".into());
+                            let _ = barra.evaluate_script(&format!("recibirLocales({}, {json})", cadena_js(&q)));
+                        }
+                    }
+                    s if s.starts_with("sug:query:") => {
+                        if (!privado() || privado_enlinea) && let Ok(q) = serde_json::from_str::<String>(&s[10..]) {
+                            let motor = buscador.id.clone();
+                            let proxy = proxy.clone();
+                            let revision = CONSULTA_SUGERENCIAS.load(Ordering::Relaxed);
+                            std::thread::spawn(move || {
+                                if CONSULTA_SUGERENCIAS.load(Ordering::Relaxed) != revision { return; }
+                                let lista = sugerencias::consultar(&motor, &q);
+                                if CONSULTA_SUGERENCIAS.load(Ordering::Relaxed) == revision {
+                                    let _ = proxy.send_event(Evento::SugerenciasBusqueda(q, lista));
+                                }
+                            });
+                        }
+                    }
+                    s if s.starts_with("sug:entity:") => {
+                        if (!privado() || privado_enlinea) && let Ok(q) = serde_json::from_str::<String>(&s[11..]) {
+                            let proxy = proxy.clone();
+                            let revision = CONSULTA_SUGERENCIAS.load(Ordering::Relaxed);
+                            std::thread::spawn(move || {
+                                if CONSULTA_SUGERENCIAS.load(Ordering::Relaxed) != revision { return; }
+                                let entidad = sugerencias::entidad(&q);
+                                if CONSULTA_SUGERENCIAS.load(Ordering::Relaxed) == revision {
+                                    let _ = proxy.send_event(Evento::EntidadBusqueda(q, entidad));
+                                }
+                            });
+                        }
+                    }
+                    s if s.starts_with("sug:show:") => {
+                        if let Ok(data) = serde_json::from_str::<serde_json::Value>(&s[9..]) {
+                            let items = &data["items"];
+                            let count = items.as_array().map_or(0, Vec::len);
+                            if count == 0 {
+                                if let Some((vista, "sugerencias")) = &popup {
+                                    let _ = vista.set_visible(false);
+                                    sugerencias_visibles = false;
+                                }
+                            } else if let (Some(x), Some(width)) = (data["x"].as_f64(), data["width"].as_f64()) {
+                                opciones_popup = items.to_string();
+                                consulta_popup = data["q"].as_str().unwrap_or("").to_owned();
+                                seleccion_popup = data["sel"].as_u64().unwrap_or(0) as usize;
+                                let bounds = sugerencias_bounds(&window, x, width, items);
+                                let tamano = window.inner_size();
+                                let clave = (x.to_bits(), width.to_bits(),
+                                    items.as_array().into_iter().flatten().map(|i| if i["tipo"]=="entidad" {50} else {36}).sum::<usize>()
+                                        + if items.as_array().is_some_and(|a| a.iter().any(|i| i["tipo"]=="pagina")) {26} else {0},
+                                    tamano.width, tamano.height);
+                                if !popup.as_ref().is_some_and(|(_, t)| *t == "sugerencias") {
+                                    popup = None;
+                                    let p = proxy.clone();
+                                    if let Ok(vista) = WebViewBuilder::new()
+                                        .with_environment(entorno.clone())
+                                        .with_html(include_str!("popups.html"))
+                                        .with_bounds(bounds)
+                                        .with_ipc_handler(move |msg| { let _ = p.send_event(Evento::Barra(msg.body().clone())); })
+                                        .build_as_child(&window) {
+                                        popup = Some((vista, "sugerencias"));
+                                        geometria_popup = Some(clave);
+                                        sugerencias_visibles = true;
+                                    }
+                                } else if let Some((vista, _)) = &popup {
+                                    if geometria_popup != Some(clave) {
+                                        let _ = vista.set_bounds(bounds);
+                                        geometria_popup = Some(clave);
+                                    }
+                                    if !sugerencias_visibles {
+                                        let _ = vista.set_visible(true);
+                                        sugerencias_visibles = true;
+                                    }
+                                    let _ = vista.evaluate_script(&format!("listaSugerencias({opciones_popup},{seleccion_popup},{},{},{})", cadena_js(&consulta_popup), tema == Tema::Claro, cadena_js(&buscador.nombre)));
+                                }
+                            }
+                        }
+                    }
+                    s if s.starts_with("sug:select:") => {
+                        if let Some((vista, "sugerencias")) = &popup {
+                            if let Ok(i) = s[11..].parse::<usize>() {
+                                seleccion_popup = i;
+                                let _ = vista.evaluate_script(&format!("resaltar({i})"));
+                            }
+                        }
+                    }
+                    "sug:close" => {
+                        CONSULTA_SUGERENCIAS.fetch_add(1, Ordering::Relaxed);
+                        if let Some((vista, "sugerencias")) = &popup {
+                            let _ = vista.set_visible(false);
+                            sugerencias_visibles = false;
+                        }
+                    }
+                    "permisos:listar" => {
+                        if let Err(error) = permissions::listar(&barra, &proxy) {
+                            let _ = lateral.evaluate_script(&format!("estadoPermisos({})", cadena_js(&error)));
+                        }
+                    }
+                    "biblioteca:listar" => {
+                        if let Ok(json) = serde_json::to_string(&(&marcadores, &historial)) {
+                            let _ = lateral.evaluate_script(&format!("mostrarBiblioteca({json})"));
+                        }
+                    }
+                    s if s.starts_with("biblioteca:accion:") => {
+                        if let Some((accion, url)) = s.strip_prefix("biblioteca:accion:")
+                            .and_then(|json| serde_json::from_str::<(String, String)>(json).ok()) {
+                            let existe = marcadores.iter().chain(historial.iter()).any(|(u, _)| u == &url);
+                            if existe {
+                                match accion.as_str() {
+                                    "abrir" if url::Url::parse(&url).is_ok_and(|u| matches!(u.scheme(), "http" | "https")) => {
+                                        abrir = Some(url);
+                                    }
+                                    "marcador" => { marcadores.retain(|(u, _)| u != &url); guardar("marcadores.txt", &marcadores); }
+                                    "historial" => { historial.retain(|(u, _)| u != &url); visitas.remove(&url); if !privado(){omnibox::guardar(&ruta_visitas,&visitas);} guardar("historial.txt", &historial); }
+                                    _ => {}
+                                }
+                                if let Ok(json) = serde_json::to_string(&(&marcadores, &historial)) {
+                                    let _ = lateral.evaluate_script(&format!("mostrarBiblioteca({json})"));
+                                }
+                            }
+                        }
+                    }
+                    "permisos:sitio" => {
+                        let _ = lateral.evaluate_script(&format!("origenPermisos({})", cadena_js(&t.url)));
+                    }
+                    s if s.starts_with("permisos:guardar:") => {
+                        let resultado = s.strip_prefix("permisos:guardar:")
+                            .and_then(|json| serde_json::from_str::<(String, i32, i32)>(json).ok())
+                            .ok_or_else(|| "Solicitud de permiso inválida.".to_string())
+                            .and_then(|(origen, tipo, estado)| permissions::cambiar(&barra, &proxy, &origen, tipo, estado));
+                        if let Err(error) = resultado {
+                            let _ = lateral.evaluate_script(&format!("estadoPermisos({})", cadena_js(&error)));
+                        }
+                    }
+                    "descargas:abrir" | "descargas:panel" | "ext:panel" => {
+                        let tipo = if m == "ext:panel" { "extensiones" } else { "descargas" };
+                        let cerrar = popup.as_ref().is_some_and(|(_, actual)| *actual == tipo);
+                        popup = None;
+                        if !cerrar {
+                            let p = proxy.clone();
+                            match WebViewBuilder::new()
+                                .with_environment(entorno.clone())
+                                .with_html(include_str!("popups.html"))
+                                .with_bounds(popup_bounds(&window))
+                                .with_ipc_handler(move |msg| { let _ = p.send_event(Evento::Barra(msg.body().clone())); })
+                                .build_as_child(&window) {
+                                Ok(vista) => { popup = Some((vista, tipo)); }
+                                Err(error) => { eprintln!("No se pudo abrir el menú: {error}"); }
+                            }
+                        }
+                    }
+                    "popup:ready" => {
+                        if let Some((vista, tipo)) = &popup {
+                            if *tipo == "sugerencias" {
+                                let _ = vista.evaluate_script(&format!("listaSugerencias({opciones_popup},{seleccion_popup},{},{},{})", cadena_js(&consulta_popup), tema == Tema::Claro, cadena_js(&buscador.nombre)));
+                                let _ = barra.focus();
+                                let _ = barra.evaluate_script("url.focus()");
+                            } else {
+                            let _ = vista.evaluate_script(&format!("configurar({}, {})", cadena_js(tipo), tema.id() == "claro"));
+                            if let Some(v) = &pestanas[activa].vista {
+                                let _ = v.evaluate_script("document.addEventListener('pointerdown',()=>{try{window.ipc.postMessage('popup:dismiss')}catch(_){}},{once:true,capture:true})");
+                            }
+                            if *tipo == "descargas" {
+                                let json = serde_json::to_string(&descargas).unwrap_or_else(|_| "[]".into());
+                                let _ = vista.evaluate_script(&format!("listaDescargas({json})"));
+                            } else if soporte_extensiones {
+                                if let Err(error) = solicitar_lista_extensiones(&barra, &proxy, &registro_extensiones) {
+                                    let _ = vista.evaluate_script(&format!("estado({})", cadena_js(&error)));
+                                }
+                            } else {
+                                let _ = vista.evaluate_script("estado('Este runtime no permite administrar extensiones.')");
+                            }
+                            }
+                        }
+                    }
+                    "popup:close" => { popup = None; }
+                    "popup:manage" => {
+                        popup = None;
+                        panel_abierto = true;
+                        cambiar_areas = true;
+                        let _ = barra.evaluate_script("menuExpanded(true)");
+                        let _ = lateral.evaluate_script("abrirSeccion('extensions-section');document.getElementById('extensions-section').scrollIntoView({block:'start'})");
+                        let _ = solicitar_lista_extensiones(&barra, &proxy, &registro_extensiones);
+                    }
+                    s if s.starts_with("descargas:mostrar:") => {
+                        if let Some(id) = s.trim_start_matches("descargas:mostrar:").parse::<usize>().ok()
+                            && let Some(d) = descargas.iter().find(|d| d.id == id && d.estado == "Completada")
+                            && std::path::Path::new(&d.ruta).is_file() {
+                            let _ = std::process::Command::new("explorer.exe").arg(format!("/select,{}", d.ruta)).spawn();
+                        }
+                    }
+                    "descargas:carpeta" => {
+                        if let Some(carpeta) = rfd::FileDialog::new().pick_folder() {
+                            let texto = carpeta.to_string_lossy();
+                            if guardar_valor_configuracion("carpeta_descargas", &texto).is_ok() {
+                                let _ = lateral.evaluate_script(&format!("carpetaDescargas({})", cadena_js(&texto)));
+                            }
+                        }
+                    }
+                    "descargas:predeterminada" => {
+                        if guardar_valor_configuracion("carpeta_descargas", "").is_ok() {
+                            let _ = lateral.evaluate_script("carpetaDescargas('')");
+                        }
+                    }
                     "menu:ready" => {
+                        let _ = lateral.evaluate_script(&format!("document.getElementById('private-options').hidden={}", !privado()));
                         let perfiles_json =
                             serde_json::to_string(&perfiles).unwrap_or_else(|_| "[]".into());
                         let _ = lateral.evaluate_script(&format!(
@@ -2551,7 +3405,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         cambiar_areas = true;
                         let _ = barra.evaluate_script(&format!("menuExpanded({panel_abierto})"));
                     }
-                    "lista" => sugerencias = true,
+                    "lista" => { ultima_barra_marcadores.clear(); },
                     "wallpaper:choose:image" | "wallpaper:choose:video" => {
                         let tipo = if m == "wallpaper:choose:image" {
                             TipoMediaFondo::Imagen
@@ -2773,7 +3627,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "k:T" => abrir = cerradas.pop(),
                     "k:w" => cerrar = Some(t.id),
                     "actualizar" => {
-                        let _ = barra.evaluate_script("buscandoActualizaciones()");
+                        let _ = lateral.evaluate_script("actualizacionEstado('checking','')");
                         let proxy = proxy.clone();
                         std::thread::spawn(move || {
                             let resultado =
@@ -2810,7 +3664,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 marcadores.push((t.url.clone(), t.titulo.clone()));
                             }
                             guardar("marcadores.txt", &marcadores);
-                            sugerencias = true;
                         }
                     }
                     "borrar" => {
@@ -2818,8 +3671,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             let _ = v.clear_all_browsing_data();
                         }
                         historial.clear();
+                        visitas.clear();
+                        if !privado() { omnibox::guardar(&ruta_visitas, &visitas); }
                         guardar("historial.txt", &historial);
-                        sugerencias = true;
+                        borrar_favicons_sesion();
                     }
                     otro => {
                         if otro == "panel:cerrar" {
@@ -2939,6 +3794,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         } else if otro == "window:maximize" {
                             window.set_maximized(!window.is_maximized());
                         } else if otro == "window:close" {
+                            guardar_al_cerrar(&pestanas, &historial, &visitas, &ruta_visitas, guardado_pendiente.is_some(), visitas_pendientes);
                             *control_flow = ControlFlow::Exit;
                             return;
                         } else if otro == "window:drag" {
@@ -2951,9 +3807,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let _ = barra.set_bounds(barra_bounds);
                     let _ = lateral.set_bounds(lateral_bounds(&window));
                     for pestana in &pestanas {
-                        if let Some(vista) = &pestana.vista {
-                            let _ = vista.set_bounds(pagina_bounds);
-                        }
+                        ajustar_pestana(pestana, pagina_bounds);
                     }
                 }
             }
@@ -2971,16 +3825,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let _ = barra.set_bounds(a);
                     let _ = lateral.set_bounds(lateral_bounds(&window));
                     for t in &pestanas {
-                        if let Some(v) = &t.vista {
-                            let _ = v.set_bounds(b);
-                        }
+                        ajustar_pestana(t, b);
                     }
+                    if let Some((vista, tipo)) = &popup && *tipo != "sugerencias" { let _ = vista.set_bounds(popup_bounds(&window)); }
+                    let _ = barra.evaluate_script("if(document.activeElement===url && consultaActual)mostrarOpciones(consultaActual)");
                 }
             }
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
+                guardar_al_cerrar(&pestanas, &historial, &visitas, &ruta_visitas, guardado_pendiente.is_some(), visitas_pendientes);
                 *control_flow = ControlFlow::Exit;
                 return;
             }
@@ -2988,21 +3843,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         if iniciar_actualizacion {
             if let Some(update) = actualizacion_pendiente.take() {
-                if let Err(error) = updater::verify_pending(&update) {
-                    let _ = barra.evaluate_script(&format!(
-                        "errorActualizacion({})",
-                        cadena_js(&error.to_string())
-                    ));
-                    return;
-                }
-                match std::process::Command::new(&update.installer_path).spawn() {
+                match updater::launch_interactive(&update) {
                     Ok(_) => {
+                        guardar_al_cerrar(&pestanas, &historial, &visitas, &ruta_visitas, guardado_pendiente.is_some(), visitas_pendientes);
                         *control_flow = ControlFlow::Exit;
                         return;
                     }
                     Err(error) => {
-                        let _ = barra.evaluate_script(&format!(
-                            "errorActualizacion({})",
+                        let _ = lateral.evaluate_script(&format!(
+                            "actualizacionEstado('error',{})",
                             cadena_js(&format!("No se pudo iniciar el instalador: {error}"))
                         ));
                         return;
@@ -3011,6 +3860,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         if let Some(i) = cerrar.and_then(|id| pestanas.iter().position(|t| t.id == id)) {
+            media_activa.remove(&pestanas[i].id);
+            suspensiones_pendientes.remove(&pestanas[i].id);
+            popup = None;
             cerradas.push(pestanas.remove(i).url);
             if i < activa || activa >= pestanas.len() {
                 activa = activa.saturating_sub(1);
@@ -3021,6 +3873,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             guardar_sesion = true;
         }
         if let Some(u) = abrir {
+            enfocar_nueva = u == INICIO;
             pestanas.push(Pestana {
                 id: siguiente,
                 vista: None,
@@ -3068,29 +3921,67 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ventana_visible && panel_abierto,
             &mut lateral_visible,
         );
-        for (i, t) in pestanas.iter_mut().enumerate() {
+        let destino_visible = (ventana_visible && pestanas[activa].vista.is_some()).then_some(pestanas[activa].id);
+        if destino_visible != ultima_pestana_visible || redimension || cambiar_areas {
+          let pagina_actual = areas(&window, panel_abierto).1;
+          for (i, t) in pestanas.iter_mut().enumerate() {
             if let Some(v) = &t.vista {
-                visibilidad(v, ventana_visible && i == activa, &mut t.visible);
+                visibilidad_pestana(v, ventana_visible && i == activa, &mut t.visible, t.id, &mut suspensiones_pendientes, pagina_actual);
+                if !t.visible && suspensiones_pendientes.contains_key(&t.id) && (redimension || cambiar_areas) {
+                    colocar_fuera_de_vista(v, pagina_actual);
+                }
             }
+          }
+          ultima_pestana_visible = destino_visible;
         }
+        if let Some(inicio) = inicio_pestana {
+            medir_pestanas("respuesta_nativa", inicio, pestanas.len());
+        }
+        let ahora = std::time::Instant::now();
+        let descargas_activas = descargas.iter().any(|d| d.estado == "En curso");
+        suspensiones_pendientes.retain(|id, fecha| {
+            if *fecha > ahora {
+                return true;
+            }
+            let Some(tab) = pestanas.iter().find(|t| t.id == *id && !t.visible) else {
+                return false;
+            };
+            if !tab.cargando && !media_activa.contains(id) && let Some(vista) = &tab.vista && puede_suspender(vista, descargas_activas) {
+                let _ = vista.set_visible(false);
+                suspender(vista);
+                false
+            } else {
+                *fecha = ahora + ESPERA_SUSPENSION;
+                true
+            }
+        });
         if guardar_sesion {
-            let abiertas: Vec<(String, String)> = pestanas
-                .iter()
-                .map(|t| (t.url.clone(), t.titulo.clone()))
-                .collect();
-            guardar("sesion.txt", &abiertas);
+            guardado_pendiente.get_or_insert_with(|| ahora + std::time::Duration::from_millis(400));
+        }
+        if guardar_visitas {
+            visitas_pendientes = true;
+            guardado_pendiente.get_or_insert_with(|| ahora + std::time::Duration::from_millis(400));
+        }
+        if guardado_pendiente.is_some_and(|t| t <= ahora) {
+            guardar_al_cerrar(&pestanas, &historial, &visitas, &ruta_visitas, true, visitas_pendientes);
+            guardado_pendiente = None;
+            visitas_pendientes = false;
+        }
+        if let Some(proxima) = suspensiones_pendientes.values().copied().chain(guardado_pendiente).min() {
+            *control_flow = ControlFlow::WaitUntil(proxima);
         }
         if refrescar {
+            let maximizada = window.is_maximized();
+            if ultimo_maximizado != Some(maximizada) {
+                let _ = barra.evaluate_script(&format!("maximizada({maximizada})"));
+                ultimo_maximizado = Some(maximizada);
+            }
             let t = &pestanas[activa];
-            window.set_title(&format!("{} - Navegador", t.titulo));
-            actualizar_apariencia_vistas(
-                &barra,
-                &lateral,
-                &pestanas,
-                tema,
-                fondo,
-                fondo_personalizado.as_ref(),
-            );
+            let titulo = format!("{} - Navegador{}", t.titulo, if privado() { " privado" } else { "" });
+            if titulo != ultimo_titulo_ventana {
+                window.set_title(&titulo);
+                ultimo_titulo_ventana = titulo;
+            }
             let lista: Vec<String> = pestanas
                 .iter()
                 .map(|t| {
@@ -3107,31 +3998,50 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             } else {
                 t.url.clone()
             };
-            let _ = barra.evaluate_script(&format!("maximizada({})", window.is_maximized()));
-            let _ = barra.evaluate_script(&format!(
+            let render = format!(
                 "pintar([{}],{},{},{},{})",
                 lista.join(","),
                 t.id,
                 cadena_js(&direccion),
                 marcadores.iter().any(|x| x.0 == t.url),
                 t.cargando
-            ));
-        }
-        if pestanas[activa].url == INICIO {
-            if let Some(vista) = &pestanas[activa].vista {
-                let _ = vista.evaluate_script(&format!(
-                    "actualizarAccionBusqueda({})",
-                    cadena_js(buscador.accion())
-                ));
+            );
+            if render != ultimo_render_barra {
+                let _ = barra.evaluate_script(&render);
+                ultimo_render_barra = render;
             }
         }
-        if sugerencias {
-            let todo: Vec<_> = marcadores
-                .iter()
-                .chain(historial.iter().take(100))
-                .cloned()
-                .collect();
-            let _ = barra.evaluate_script(&format!("sugerir({})", pares(&todo)));
+        if enfocar_nueva {
+            let _ = barra.focus();
+            let _ = barra.evaluate_script("enfocarNueva()");
+        }
+        if refrescar || guardar_sesion || ultima_barra_marcadores.is_empty() {
+        let mut cambio_iconos = false;
+        favicons_marcadores.retain(|url, _| {
+            let conservar = marcadores.iter().any(|(u, _)| u == url);
+            if !conservar { cambio_iconos = true; }
+            conservar
+        });
+        for (url, _) in &marcadores {
+            if let Some(icono) = pestanas.iter().find(|p| &p.url == url).and_then(|p| p.favicon.as_ref())
+                && favicons_marcadores.get(url) != Some(icono) && imagen_favicon_guardable(icono) {
+                favicons_marcadores.insert(url.clone(), icono.clone());
+                cambio_iconos = true;
+            }
+        }
+        if cambio_iconos {
+            if let Ok(datos) = serde_json::to_vec(&favicons_marcadores) {
+                let _ = fs::write(carpeta().join("favicons-marcadores.json"), datos);
+            }
+        }
+        let favoritos: Vec<_> = marcadores.iter().map(|(url, titulo)| {
+            let icono = favicons_marcadores.get(url).map(String::as_str).unwrap_or("");
+            (url.as_str(), titulo.as_str(), icono)
+        }).collect();
+        if let Ok(json) = serde_json::to_string(&favoritos) && json != ultima_barra_marcadores {
+            let _ = barra.evaluate_script(&format!("pintarMarcadores({json})"));
+            ultima_barra_marcadores = json;
+        }
         }
     });
 }
@@ -3139,6 +4049,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pestanas_indican_hover_y_respetan_movimiento_reducido() {
+        assert!(BARRA.contains(".t:hover{background:var(--hover)"));
+        assert!(BARRA.contains(".t.a:hover{border-color:var(--accent)}"));
+        assert!(BARRA.contains("prefers-reduced-motion:reduce"));
+    }
 
     fn css_variable<'a>(css: &'a str, selector: &str, variable: &str) -> Option<&'a str> {
         let rule = css[css.find(selector)?..]
@@ -3171,22 +4088,37 @@ mod tests {
     }
 
     fn color_css(value: &str, underlay: [u8; 3]) -> Option<[u8; 3]> {
-        if let Some(color) = color_hex(value) { return Some(color); }
+        if let Some(color) = color_hex(value) {
+            return Some(color);
+        }
         if let Some(hex) = value.strip_prefix('#').filter(|hex| hex.len() == 8) {
             let alpha = f64::from(u8::from_str_radix(&hex[6..8], 16).ok()?) / 255.0;
             return Some([
-                (f64::from(u8::from_str_radix(&hex[0..2], 16).ok()?) * alpha + f64::from(underlay[0]) * (1.0-alpha)) as u8,
-                (f64::from(u8::from_str_radix(&hex[2..4], 16).ok()?) * alpha + f64::from(underlay[1]) * (1.0-alpha)) as u8,
-                (f64::from(u8::from_str_radix(&hex[4..6], 16).ok()?) * alpha + f64::from(underlay[2]) * (1.0-alpha)) as u8,
+                (f64::from(u8::from_str_radix(&hex[0..2], 16).ok()?) * alpha
+                    + f64::from(underlay[0]) * (1.0 - alpha)) as u8,
+                (f64::from(u8::from_str_radix(&hex[2..4], 16).ok()?) * alpha
+                    + f64::from(underlay[1]) * (1.0 - alpha)) as u8,
+                (f64::from(u8::from_str_radix(&hex[4..6], 16).ok()?) * alpha
+                    + f64::from(underlay[2]) * (1.0 - alpha)) as u8,
             ]);
         }
-        let channels: Vec<_> = value.strip_prefix("rgba(")?.strip_suffix(')')?.split(',').map(str::trim).collect();
-        if channels.len() != 4 { return None; }
+        let channels: Vec<_> = value
+            .strip_prefix("rgba(")?
+            .strip_suffix(')')?
+            .split(',')
+            .map(str::trim)
+            .collect();
+        if channels.len() != 4 {
+            return None;
+        }
         let alpha: f64 = channels[3].parse().ok()?;
         Some([
-            (channels[0].parse::<f64>().ok()? * alpha + f64::from(underlay[0]) * (1.0-alpha)) as u8,
-            (channels[1].parse::<f64>().ok()? * alpha + f64::from(underlay[1]) * (1.0-alpha)) as u8,
-            (channels[2].parse::<f64>().ok()? * alpha + f64::from(underlay[2]) * (1.0-alpha)) as u8,
+            (channels[0].parse::<f64>().ok()? * alpha + f64::from(underlay[0]) * (1.0 - alpha))
+                as u8,
+            (channels[1].parse::<f64>().ok()? * alpha + f64::from(underlay[1]) * (1.0 - alpha))
+                as u8,
+            (channels[2].parse::<f64>().ok()? * alpha + f64::from(underlay[2]) * (1.0 - alpha))
+                as u8,
         ])
     }
 
@@ -3229,7 +4161,8 @@ mod tests {
                 "{nombre}: falta color-scheme"
             );
             let selector = "body[data-theme=\"claro\"]";
-            let canvas = color_css(css_variable(css, selector, "--canvas").unwrap(), [255; 3]).unwrap();
+            let canvas =
+                color_css(css_variable(css, selector, "--canvas").unwrap(), [255; 3]).unwrap();
             let foregrounds = ["--text", "--muted", "--subtle"];
             let backgrounds = ["--canvas", "--surface", "--surface-alt", "--control-bg"];
             for foreground in foregrounds {
@@ -3251,8 +4184,9 @@ mod tests {
                 }
             }
 
-            let background = color_css(css_variable(css, selector, "--control-bg").unwrap(), canvas)
-                .expect("el fondo de control debe ser un hexadecimal");
+            let background =
+                color_css(css_variable(css, selector, "--control-bg").unwrap(), canvas)
+                    .expect("el fondo de control debe ser un hexadecimal");
             for variable in ["--border", "--accent", "--focus"] {
                 let value = css_variable(css, selector, variable)
                     .unwrap_or_else(|| panic!("{nombre}: falta {variable}"));
@@ -3288,14 +4222,10 @@ mod tests {
     #[test]
     fn tema_guardado_se_inyecta_antes_de_cargar_toolbar_y_menu() {
         assert!(render_barra(Tema::Claro).contains("data-theme=\"claro\""));
-        assert!(
-            render_lateral(Tema::Claro, FondoInicio::Aurora)
-                .contains("data-theme=\"claro\"")
-        );
+        assert!(render_lateral(Tema::Claro, FondoInicio::Aurora).contains("data-theme=\"claro\""));
         assert!(render_barra(Tema::Oscuro).contains("data-theme=\"oscuro\""));
         assert!(
-            render_lateral(Tema::Oscuro, FondoInicio::Aurora)
-                .contains("data-theme=\"oscuro\"")
+            render_lateral(Tema::Oscuro, FondoInicio::Aurora).contains("data-theme=\"oscuro\"")
         );
     }
 
@@ -3446,8 +4376,7 @@ mod tests {
         assert!(inicio.contains("wallpaper-video"));
         assert!(inicio.contains("actualizarApariencia(document.body.dataset.theme"));
         assert!(
-            pagina_configuracion(Buscador::google(), Tema::Claro)
-                .contains("data-theme=\"claro\"")
+            pagina_configuracion(Buscador::google(), Tema::Claro).contains("data-theme=\"claro\"")
         );
     }
 
@@ -3477,7 +4406,7 @@ mod tests {
 
     #[test]
     fn lateral_deja_espacio_de_pagina_y_no_cambia_el_alto_de_la_barra() {
-        assert_eq!(alto_barra(750, 1.0), 90);
+        assert_eq!(alto_barra(750, 1.0), 125);
         assert_eq!(ancho_lateral(1100, 1.0, true), 260);
         assert_eq!(ancho_lateral(400, 1.0, true), 180);
         assert_eq!(ancho_lateral(320, 1.0, true), 144);
@@ -3493,10 +4422,29 @@ mod tests {
         assert!(BARRA.contains(".t .tab-title{flex:1;min-width:0"));
         assert!(BARRA.contains("white-space:nowrap;text-overflow:ellipsis"));
         assert!(BARRA.contains("function iconoPagina(favicon)"));
-        assert!(BARRA.contains("uri.protocol!=='https:'&&uri.protocol!=='http:'"));
+        assert!(BARRA.contains("favicon.startsWith('data:image/png;base64,')"));
         assert!(BARRA.contains("image.onerror=()=>image.replaceWith(fallback)"));
         assert!(BARRA.contains("([id,t,favicon])"));
         assert!(BARRA.contains("overflow-x:auto"));
+    }
+
+    #[test]
+    fn favicons_de_sesion_aceptan_solo_urls_web_sin_credenciales() {
+        assert!(favicon_guardable("https://example.com/icon.png"));
+        assert!(favicon_guardable("http://example.com/favicon.ico"));
+        assert!(!favicon_guardable("file:///C:/icon.ico"));
+        assert!(!favicon_guardable("javascript:alert(1)"));
+        assert!(!favicon_guardable(
+            "https://usuario:clave@example.com/icon.png"
+        ));
+        assert!(!favicon_guardable(&"a".repeat(4097)));
+        assert!(imagen_favicon_guardable(
+            "data:image/png;base64,iVBORw0KGgo="
+        ));
+        assert!(!imagen_favicon_guardable(
+            "data:image/svg+xml;base64,PHN2Zz4="
+        ));
+        assert!(!imagen_favicon_guardable("data:image/png;base64,invalid"));
     }
 
     #[test]

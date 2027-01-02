@@ -1,14 +1,19 @@
 # Navegador
 
+Consulta [Validación y rendimiento](docs/validacion-y-rendimiento.md) para las pruebas locales, las mediciones de procesos y las limitaciones actuales de favicons y extensiones.
+
 Navegador ligero para Windows, escrito en Rust y basado en Microsoft Edge WebView2.
 
 ## Descargar
 
-La versión **0.1.4** está disponible en [GitHub Releases](https://github.com/Sinhuetl26/navegador/releases/tag/v0.1.4). Descarga `Navegador-Setup-0.1.4.exe` o el bundle `Navegador-WiX-Setup-0.1.4.exe`; también puedes instalar `Navegador-0.1.4.msi` directamente. Cada instalador incluye un archivo `.sha256` para verificarlo.
+La versión **0.1.5** está disponible en [GitHub Releases](https://github.com/Sinhuetl26/navegador/releases/tag/v0.1.5). Descarga `Navegador-Setup-0.1.5.exe` o el bundle `Navegador-WiX-Setup-0.1.5.exe`; también puedes instalar `Navegador-0.1.5.msi` directamente. Cada instalador incluye un archivo `.sha256` para verificarlo.
 
 ## Funciones
 
 - Pestañas que se pueden crear, cerrar y reordenar arrastrándolas.
+- Resaltado de pestañas al pasar el mouse y actualizaciones de la barra agrupadas para reducir trabajo repetido.
+- Sugerencias de dirección con búsquedas anteriores, resultados del motor, historial y marcadores. Las filas enriquecidas aparecen cuando hay imagen y descripción disponibles.
+- Menús independientes de descargas y extensiones. Las sugerencias en línea de la ventana privada se habilitan expresamente desde su menú.
 - Página local de nueva pestaña con buscador y accesos directos a sitios frecuentes.
 - Búsqueda desde la barra y nuevas pestañas con Google, DuckDuckGo o motores personalizados.
 - Barra de pestañas y navegación con iconos, controles de ventana y configuración integrados.

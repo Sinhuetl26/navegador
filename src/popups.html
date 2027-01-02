@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="es"><meta charset="utf-8">
+<style>
+:root{color-scheme:dark;--bg:#202735;--fg:#edf3ff;--muted:#aebbd0;--line:#ffffff20;--hover:#303b4e;--accent:#83b7ff}
+body.light{color-scheme:light;--bg:#f4f6fa;--fg:#172033;--muted:#4b596f;--line:#17203328;--hover:#dce3ee;--accent:#275d95}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:13px "Segoe UI",sans-serif}
+main{padding:16px;display:flex;flex-direction:column;gap:12px}
+header,.row,footer{display:flex;align-items:center;gap:10px}header{justify-content:space-between}h1{font-size:17px;margin:0}
+button{font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:8px;padding:7px 10px;cursor:pointer}
+button:hover,.row:hover{background:var(--hover)}button:focus-visible,input:focus-visible{outline:2px solid var(--accent)}
+#items{overflow:auto;max-height:265px;display:grid;gap:4px}.row{padding:9px 4px;border-bottom:1px solid var(--line)}
+.row img,.fallback{width:28px;height:28px;object-fit:contain;flex:none}.name{flex:1;min-width:0;overflow-wrap:anywhere}
+small,p{color:var(--muted);margin:0}input[type=checkbox]{appearance:none;width:34px;height:20px;border:1px solid var(--line);border-radius:20px;background:var(--hover);position:relative;cursor:pointer;flex:none}
+input[type=checkbox]::after{content:"";position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:var(--muted)}
+input[type=checkbox]:checked{background:var(--accent)}input[type=checkbox]:checked::after{left:16px;background:var(--bg)}
+footer{border-top:1px solid var(--line);padding-top:10px;flex-wrap:wrap}
+[hidden]{display:none!important}
+body.omnibox{overflow:hidden;background:#171b22}
+body.omnibox.light{background:#f4f6fa}
+.omnibox main{display:block;padding:6px 8px 8px;border-radius:0 0 14px 14px}
+.omnibox header,.omnibox #status,.omnibox footer{display:none}
+.omnibox #items{display:flex;flex-direction:column;gap:0;max-height:none;overflow:hidden}
+.suggestion{display:flex;align-items:center;text-align:left;gap:12px;border:0;border-radius:22px;padding:0 12px;height:36px;min-height:36px;width:100%;font-size:14px}
+.suggestion svg{width:18px;height:18px;flex:none;fill:none;stroke:var(--muted);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.suggestion span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.suggestion strong{font-weight:650}.suggestion.selected,.suggestion:hover{background:var(--hover);outline:none}
+.suggestion.selected{background:#0965d9;color:white}.suggestion.selected svg,.suggestion.selected small{color:white;stroke:white}
+.suggestion small{font-size:12px;margin-left:2px;flex:none}
+.suggestion .result-icon{position:relative;width:22px;height:22px;flex:none;display:grid;place-items:center}
+.result-icon img{width:19px;height:19px;object-fit:contain;border-radius:3px}
+.suggestion .result-icon{overflow:visible}
+.result-icon .badge{position:absolute;right:-3px;bottom:-3px;width:12px;height:12px;border-radius:50%;background:#38465b;color:white;font-size:9px;text-align:center;line-height:12px}
+.suggestion .copy{display:flex;min-width:0;flex-direction:column;gap:2px}
+.suggestion .copy small{margin:0;overflow:hidden;text-overflow:ellipsis}
+.suggestion .address{color:var(--accent);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.suggestion.selected .address{color:white}
+.suggestion.entity{height:50px;min-height:50px}
+.suggestion.entity .result-icon,.suggestion.entity .result-icon img{width:32px;height:32px}
+.result-heading{height:26px;display:flex;align-items:end;padding:0 12px 4px;color:var(--muted);font-size:12px}
+</style>
+<body><main><header><h1 id="title"></h1><button id="close" aria-label="Cerrar menú">✕</button></header>
+<div id="items" aria-live="polite"></div><p id="status" role="status"></p>
+<footer id="downloads" hidden><button id="folder">Elegir carpeta…</button><button id="default">Carpeta predeterminada</button></footer>
+<footer id="extensions" hidden><button id="choose">Administrar extensiones…</button></footer>
+</main>
+<script>
+const $=id=>document.getElementById(id),send=m=>window.ipc.postMessage(m);
+function configurar(tipo,claro){document.body.classList.toggle('light',claro);$('title').textContent=tipo==='descargas'?'Descargas':'Extensiones';$('downloads').hidden=tipo!=='descargas';$('extensions').hidden=tipo!=='extensiones'}
+function listaDescargas(items){
+ const host=$('items');host.replaceChildren();if(!items.length){host.textContent='No hay descargas en esta sesión.';return}
+ for(const item of items){const row=document.createElement('div');row.className='row';const name=document.createElement('div');name.className='name';
+ const title=document.createElement('div');title.textContent=item.ruta.split(/[\\/]/).pop()||'Archivo';const sub=document.createElement('small');sub.textContent=item.estado+' · '+(item.recibidos/1048576).toFixed(1)+' MB';name.append(title,sub);row.append(name);
+ if(item.estado==='Completada'){const b=document.createElement('button');b.textContent='Carpeta';b.onclick=()=>send('descargas:mostrar:'+item.id);row.append(b)}host.append(row)}
+}
+function listaExtensiones(items){
+ const host=$('items');host.replaceChildren();if(!items.length){host.textContent='No hay extensiones instaladas en este perfil.';return}
+ for(const ext of items){const row=document.createElement('div');row.className='row';const icon=document.createElement(ext.icon?'img':'span');if(ext.icon){icon.src=ext.icon;icon.alt=''}else{icon.className='fallback';icon.textContent='🧩'}
+ const name=document.createElement('span');name.className='name';name.textContent=ext.name;const toggle=document.createElement('input');toggle.type='checkbox';toggle.checked=ext.enabled;toggle.setAttribute('aria-label','Activar '+ext.name);
+ toggle.onchange=()=>{toggle.disabled=true;send('ext:toggle:'+ext.id+':'+toggle.checked)};row.append(icon,name,toggle);host.append(row)}
+}
+function estado(texto){$('status').textContent=texto}
+const nodosSugerencias=new Map();
+function textoSugerencia(label,titulo,consulta){
+ const pos=consulta?titulo.toLocaleLowerCase().indexOf(consulta.toLocaleLowerCase()):-1;
+ label.replaceChildren();
+ if(pos>=0){label.append(document.createTextNode(titulo.slice(0,pos+consulta.length)));const strong=document.createElement('strong');strong.textContent=titulo.slice(pos+consulta.length);label.append(strong)}
+ else label.textContent=titulo;
+}
+function listaSugerencias(items,seleccion=0,consulta='',claro=false,motor='Google'){
+ document.body.classList.add('omnibox');document.body.classList.toggle('light',claro);
+ $('downloads').hidden=true;$('extensions').hidden=true;
+ const host=$('items'),orden=[],vivos=new Set();let encabezado=false;
+ items.forEach((item,i)=>{
+  const {valor,titulo,tipo,icono,descripcion,marcador}=item;
+  if(tipo==='pagina'&&!encabezado){
+   let h=host.querySelector('.result-heading');if(!h){h=document.createElement('div');h.className='result-heading';h.textContent='Sugerencias'}
+   orden.push(h);encabezado=true;
+  }
+  const key=tipo+'|'+valor, firma=JSON.stringify(item)+'|'+motor;
+  vivos.add(key);let entrada=nodosSugerencias.get(key);
+  if(entrada&&entrada.firma===firma){
+   entrada.b.dataset.index=i;
+   if(entrada.consulta!==consulta&&tipo!=='actual'){textoSugerencia(entrada.label,titulo,consulta);entrada.consulta=consulta}
+   orden.push(entrada.b);return
+  }
+  const b=document.createElement('button');b.className='suggestion'+(tipo==='entidad'?' entity':'');b.dataset.index=i;
+  const icon=document.createElementNS('http://www.w3.org/2000/svg','svg');icon.setAttribute('viewBox','0 0 24 24');icon.setAttribute('aria-hidden','true');
+  icon.innerHTML=tipo==='historial_busqueda'||tipo==='pagina'?'<path d="M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5m4-2v6l4 2"/>':'<circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/>';
+  let simbolo=icon;
+  if(icono||tipo==='pagina'){const wrap=document.createElement('span');wrap.className='result-icon';
+   if(icono){const img=document.createElement('img');img.src=icono;img.alt='';img.onerror=()=>img.replaceWith(icon);wrap.append(img)}else wrap.append(icon);
+   if(tipo==='pagina'){const badge=document.createElement('span');badge.className='badge';badge.textContent=marcador?'★':'◷';wrap.append(badge)}simbolo=wrap}
+  const label=document.createElement('span');
+  const principal=tipo==='actual';
+  if(principal){label.textContent=consulta;const accion=document.createElement('small');accion.textContent='· Buscar con '+motor;b.append(simbolo,label,accion)}
+  else {
+   textoSugerencia(label,titulo,consulta);
+   b.append(simbolo);
+   if(tipo==='entidad'){const copy=document.createElement('span');copy.className='copy';const desc=document.createElement('small');desc.textContent=descripcion||'';copy.append(label,desc);b.append(copy)}
+   else {b.append(label);if(tipo==='pagina'){const dot=document.createElement('small');dot.textContent='·';const address=document.createElement('span');address.className='address';address.textContent=valor;b.append(dot,address)}}
+  }
+  b.onmousedown=e=>e.preventDefault();b.onclick=()=>send('ir:'+valor);nodosSugerencias.set(key,{b,firma,label,consulta});orden.push(b)
+ });
+ for(const key of nodosSugerencias.keys())if(!vivos.has(key))nodosSugerencias.delete(key);
+ for(let i=0;i<orden.length;i++)if(host.children[i]!==orden[i])host.insertBefore(orden[i],host.children[i]||null);
+ while(host.children.length>orden.length)host.lastChild.remove();
+ resaltar(seleccion);
+}
+function resaltar(indice){$('items').querySelectorAll('.suggestion').forEach(b=>b.classList.toggle('selected',Number(b.dataset.index)===indice))}
+$('close').onclick=()=>send('popup:close');addEventListener('keydown',e=>{if(e.key==='Escape')send('popup:close')});
+$('folder').onclick=()=>send('descargas:carpeta');$('default').onclick=()=>send('descargas:predeterminada');
+$('choose').onclick=()=>send('popup:manage');send('popup:ready');
+</script></body></html>

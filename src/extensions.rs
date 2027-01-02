@@ -8,7 +8,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-const MAX_EXTENSION_BYTES: u64 = 100 * 1024 * 1024;
+const MAX_EXTENSION_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_EXTENSION_FILES: usize = 10_000;
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 
@@ -43,11 +43,43 @@ pub struct ExtensionRecord {
 pub struct InstalledExtension {
     pub id: String,
     pub name: String,
+    pub icon: Option<String>,
     pub enabled: bool,
     pub source: Option<String>,
     pub version: Option<String>,
     pub permissions: Vec<String>,
     pub sha256: Option<String>,
+}
+
+pub fn extension_icon(record: &ExtensionRecord) -> Option<String> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let root = fs::canonicalize(&record.installed_path).ok()?;
+    let manifest: Value = serde_json::from_slice(
+        &read_limited(&root.join("manifest.json"), MAX_MANIFEST_BYTES).ok()?,
+    )
+    .ok()?;
+    let icons = manifest.get("icons")?.as_object()?;
+    let (_, path) = icons
+        .iter()
+        .filter_map(|(size, path)| Some((size.parse::<u32>().ok()?, path.as_str()?)))
+        .filter(|(size, _)| *size <= 128)
+        .max_by_key(|(size, _)| *size)?;
+    let relative = Path::new(path);
+    if relative
+        .components()
+        .any(|c| !matches!(c, Component::Normal(_)))
+    {
+        return None;
+    }
+    let file = fs::canonicalize(root.join(relative)).ok()?;
+    if !file.starts_with(&root) {
+        return None;
+    }
+    let bytes = read_limited(&file, 128 * 1024).ok()?;
+    if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return None;
+    }
+    Some(format!("data:image/png;base64,{}", STANDARD.encode(bytes)))
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -88,7 +120,8 @@ pub fn inspect_folder(path: &Path) -> Result<PendingExtension, String> {
         .and_then(Value::as_u64)
         .filter(|version| matches!(version, 2 | 3))
         .ok_or_else(|| "Solo se aceptan manifiestos de extensiones versión 2 o 3.".to_string())?;
-    let name = required_manifest_text(&manifest, "name")?;
+    let raw_name = required_manifest_text(&manifest, "name")?;
+    let name = localized_manifest_name(&manifest, &raw_name, &files).unwrap_or(raw_name);
     let version = required_manifest_text(&manifest, "version")?;
     let permissions = manifest_permissions(&manifest);
     let mut compatibility_warnings = Vec::new();
@@ -266,6 +299,35 @@ fn required_manifest_text(manifest: &Value, field: &str) -> Result<String, Strin
     Ok(value.to_string())
 }
 
+fn localized_manifest_name(
+    manifest: &Value,
+    name: &str,
+    files: &[ExtensionFile],
+) -> Option<String> {
+    let key = name.strip_prefix("__MSG_")?.strip_suffix("__")?;
+    let locale = manifest.get("default_locale")?.as_str()?;
+    if key.is_empty()
+        || locale.is_empty()
+        || !key
+            .bytes()
+            .chain(locale.bytes())
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    {
+        return None;
+    }
+    let relative = format!("_locales/{locale}/messages.json");
+    let file = files.iter().find(|f| f.relative == relative)?;
+    let bytes = read_limited(&file.path, MAX_MANIFEST_BYTES).ok()?;
+    let messages: Value = serde_json::from_slice(&bytes).ok()?;
+    let entry = messages
+        .as_object()?
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(key))?
+        .1;
+    let value = entry.get("message")?.as_str()?.trim();
+    (!value.is_empty() && value.len() <= 256).then(|| value.to_owned())
+}
+
 fn manifest_permissions(manifest: &Value) -> Vec<String> {
     let mut permissions = Vec::new();
     for field in [
@@ -359,7 +421,7 @@ fn visit_directory(
                 .checked_add(metadata.len())
                 .ok_or_else(|| "El tamaño total de la extensión no es válido.".to_string())?;
             if *total_size > MAX_EXTENSION_BYTES {
-                return Err("La extensión supera el límite de 100 MiB.".into());
+                return Err("La extensión supera el límite de 256 MiB.".into());
             }
             files.push(ExtensionFile {
                 path: canonical,
@@ -447,7 +509,7 @@ fn hash_files(
                 .checked_add(read as u64)
                 .ok_or_else(|| "El tamaño total de la extensión no es válido.".to_string())?;
             if total_size > MAX_EXTENSION_BYTES {
-                return Err("La extensión supera el límite de 100 MiB.".into());
+                return Err("La extensión supera el límite de 256 MiB.".into());
             }
             hasher.update(&buffer[..read]);
             if let Some(target) = target.as_mut() {
@@ -535,6 +597,24 @@ mod tests {
     };
 
     static NEXT_TEMP: AtomicUsize = AtomicUsize::new(0);
+
+    #[test]
+    fn resuelve_nombre_localizado_del_manifiesto() {
+        let root = temp_dir("localized");
+        let locale = root.join("_locales/en");
+        fs::create_dir_all(&locale).unwrap();
+        fs::write(root.join("manifest.json"), r#"{"manifest_version":3,"name":"__MSG_extName__","version":"1.0","default_locale":"en"}"#).unwrap();
+        fs::write(
+            locale.join("messages.json"),
+            r#"{"extName":{"message":"Gestor de contraseñas"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            inspect_folder(&root).unwrap().preview.name,
+            "Gestor de contraseñas"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
 
     fn temp_dir(label: &str) -> PathBuf {
         let path = std::env::temp_dir().join(format!(
