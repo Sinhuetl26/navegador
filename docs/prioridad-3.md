@@ -9,3 +9,11 @@
 - [ ] Verificar el funcionamiento y la persistencia de extensiones con aplicaciones de prueba.
 
 La restauración recupera direcciones y preferencias de pestañas. Los formularios y el estado interno de las páginas dependen del sitio y pueden perderse. El modo privado no guarda la instantánea.
+
+## Comparación reproducible
+
+En Windows, usa perfiles de prueba separados y las mismas páginas, resolución y estado de reproducción. Cierra otras instancias de cada navegador. Espera 15 segundos después de cargar y registra cinco corridas de 60 segundos por escenario. Repite con una pestaña, diez pestañas, diez pestañas tras un minuto de inactividad y dos videos reproduciéndose.
+
+Para cada corrida, ejecuta `scripts/medir-recursos.ps1` con el PID raíz y una etiqueta que identifique navegador y escenario. Conserva cada CSV por separado. Después ejecuta `scripts/resumir-mediciones.ps1 -Archivos <rutas>` para obtener las medianas y el percentil 95 de memoria privada por corrida. La primera muestra de CPU se omite porque carece de intervalo previo.
+
+El árbol de procesos puede excluir procesos WebView2 compartidos o iniciados fuera del árbol. La memoria residente puede contar páginas compartidas varias veces. Comprueba el alcance en el Administrador de tareas antes de interpretar los resultados. La comparación con Firefox sigue pendiente hasta completar las corridas equivalentes y medir por separado la latencia de cambio y reactivación.
