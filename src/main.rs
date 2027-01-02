@@ -2098,6 +2098,36 @@ fn render_barra(tema: Tema) -> String {
     BARRA
         .replace("__THEME__", tema.id())
         .replace("__ACCENT__", &cargar_acento())
+        .replace(
+            "</body>",
+            &format!(
+                "<script>{} aplicarBarraPersonalizada({});</script></body>",
+                include_str!("barra-personalizada.js"),
+                serde_json::to_string(&orden_barra()).unwrap_or_else(|_| "[]".into())
+            ),
+        )
+}
+
+fn validar_orden_barra(orden: &[String]) -> bool {
+    let permitidos = ["favoritos", "ajustes", "descargas", "extensiones"];
+    orden.iter().any(|id| id == "ajustes")
+        && orden
+            .iter()
+            .enumerate()
+            .all(|(i, id)| permitidos.contains(&id.as_str()) && !orden[..i].contains(id))
+}
+
+fn orden_barra() -> Vec<String> {
+    cargar_valor_configuracion("barra_orden")
+        .ok()
+        .flatten()
+        .and_then(|json| serde_json::from_str::<Vec<String>>(&json).ok())
+        .filter(|orden| validar_orden_barra(orden))
+        .unwrap_or_else(|| {
+            ["favoritos", "ajustes", "descargas", "extensiones"]
+                .map(str::to_owned)
+                .to_vec()
+        })
 }
 
 fn render_lateral(tema: Tema, fondo: FondoInicio) -> String {
@@ -2133,6 +2163,15 @@ fn pagina_configuracion(buscador: Buscador, tema: Tema) -> String {
         .collect::<String>();
     let providers_json = serde_json::to_string(&providers).unwrap_or_else(|_| "[]".into());
     CONFIGURACION_HTML_V2
+        .replace(
+            "<section id=\"appearance\" class=\"group\"><h2>Apariencia</h2>",
+            "<section id=\"appearance\" class=\"group\"><h2>Apariencia</h2><article class=\"card\" data-search=\"barra herramientas botones orden personalizar\"><div class=\"copy\"><h3>Barra de herramientas</h3><p class=\"hint\">Elige los botones visibles y su orden. Configuración permanece disponible.</p></div><div class=\"control\"><div id=\"toolbar-options\"></div><button id=\"toolbar-save\" class=\"quick-link\">Guardar barra</button></div></article>"
+        )
+        .replace("</body>", &format!(
+            "<script>{}</script></body>",
+            include_str!("barra-configuracion.js").replace("__TOOLBAR_JSON__",
+                &serde_json::to_string(&orden_barra()).unwrap_or_else(|_| "[]".into()))
+        ))
         .replace("__SEARCH_ENGINE__", buscador.id())
         .replace("__SEARCH_OPTIONS__", &options)
         .replace("__PROVIDERS_JSON__", &cadena_js(&providers_json))
@@ -2961,7 +3000,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 refrescar = true;
             }
             Event::UserEvent(Evento::Configuracion(id, mensaje)) => {
-                let (guardado, resultado) = if let Some(raw)=mensaje.strip_prefix("motor:add:") {
+                let (guardado, resultado) = if let Some(raw) = mensaje.strip_prefix("toolbar:save:") {
+                    match serde_json::from_str::<Vec<String>>(raw) {
+                        Ok(orden) if validar_orden_barra(&orden) => match guardar_valor_configuracion("barra_orden", raw) {
+                            Ok(()) => {
+                                let _ = barra.evaluate_script(&format!("aplicarBarraPersonalizada({raw})"));
+                                (true, "Barra de herramientas guardada.".into())
+                            }
+                            Err(error) => (false, format!("No se pudo guardar la barra: {error}")),
+                        },
+                        _ => (false, "El orden de la barra no es válido.".into()),
+                    }
+                } else if let Some(raw)=mensaje.strip_prefix("motor:add:") {
                     match serde_json::from_str::<Vec<String>>(raw) {
                         Ok(data) if data.len()==2 => match agregar_motor(&data[0],&data[1]) {
                             Ok(provider)=>{buscador=provider;match guardar_buscador(&buscador){Ok(())=>(true,format!("{} quedó como motor de búsqueda.",buscador.nombre)),Err(e)=>(false,format!("El motor se agregó, pero no se pudo activar: {e}"))}},
@@ -4740,6 +4790,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn barra_personalizada_rechaza_duplicados_y_conserva_ajustes() {
+        let orden = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+        assert!(validar_orden_barra(&orden(&["extensiones", "ajustes"])));
+        assert!(!validar_orden_barra(&orden(&["favoritos"])));
+        assert!(!validar_orden_barra(&orden(&["ajustes", "ajustes"])));
+        assert!(!validar_orden_barra(&orden(&["ajustes", "desconocido"])));
+    }
 
     #[test]
     fn restaurar_cerrada_conserva_estado_y_respeta_grupos_eliminados() {
