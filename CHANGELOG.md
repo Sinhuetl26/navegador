@@ -1,5 +1,11 @@
 # Notas de versión
 
+## 0.1.7
+
+- La aplicación adopta el nombre Mazatl, un símbolo original de venado y la frase «Una web ligera, a tu manera».
+- El ejecutable de Windows y los instaladores presentan la marca Mazatl. Se conservan las rutas, el identificador de instalación y los nombres de paquetes para mantener la actualización desde versiones anteriores.
+- Nueva portada, guía de identidad y textos del repositorio con la filosofía de fluidez, control, personalización y claridad.
+
 ## 0.1.6
 
 - Pestañas fijadas y grupos con persistencia, menú contextual ampliado y recuperación de pestañas cerradas.
