@@ -11,6 +11,27 @@ input{box-sizing:border-box;width:100%;margin:5px 0;padding:7px;border:1px solid
 body.preview{box-sizing:border-box;overflow:hidden;padding:8px}
 body.preview #preview-image{height:112px;max-height:none;object-fit:cover}
 body.preview #preview-title,body.preview #preview-url{padding:3px 1px 0;line-height:17px}
+html:has(body.search),body.search{overflow:hidden}
+body.search{box-sizing:border-box;padding:12px;background:#252d3a;color:#edf3ff}
+body.search.light{background:#f4f6fa;color:#172033}
+.search-header{display:flex;align-items:center;justify-content:space-between;font-size:14px;font-weight:600;margin:1px 2px 8px}
+.search-header small{font-size:11px;font-weight:400;opacity:.65}
+.search-field{display:flex;align-items:center;gap:8px;border:1px solid #52627a;border-radius:9px;padding:0 9px;background:#1b222d}
+.search-field:focus-within{border-color:#83b7ff;box-shadow:0 0 0 1px #83b7ff}
+body.light .search-field{background:white}
+.search-field svg{width:16px;height:16px;flex:none;stroke:currentColor;fill:none;stroke-width:1.7}
+.search-field input{border:0;outline:0;box-shadow:none;margin:0;padding:10px 0;min-width:0;font:inherit}
+.search-list{margin-top:9px;overflow-y:auto;max-height:295px;scrollbar-width:thin}
+.search-list .search-result{display:flex;flex-direction:row;align-items:center;gap:10px;padding:8px;border:1px solid transparent;border-radius:8px;min-height:43px;box-sizing:border-box}
+.search-list .search-result[aria-selected=true]{background:#354155;border-color:#4c607d}
+body.light .search-list .search-result[aria-selected=true]{background:#dce3ee;border-color:#b9c8dd}
+.search-icon{display:grid;place-items:center;width:29px;height:29px;flex:none;border-radius:7px;background:#343d4d;font-size:15px}
+body.light .search-icon{background:#e0e6ef}
+.search-icon img{width:17px;height:17px;object-fit:contain}
+.search-text{display:flex;flex-direction:column;align-items:flex-start;min-width:0;gap:3px;flex:1}
+.search-text span{font-weight:600}
+.search-text small{font-size:11px}
+.search-empty{padding:14px 8px;opacity:.7}
 </style><body><main id="menu"></main><script>
 function formularioGrupo(accion,datos={}){
  const menu=document.getElementById('menu');menu.replaceChildren();
@@ -22,16 +43,28 @@ function formularioGrupo(accion,datos={}){
 }
 function configurarMenu(opciones,claro){document.body.classList.toggle('light',claro);const menu=document.getElementById('menu');menu.replaceChildren();for(const [nombre,accion,datos] of opciones){const b=document.createElement('button');b.textContent=nombre;b.onclick=()=>accion.startsWith('form:')?formularioGrupo(accion.slice(5),datos):window.ipc.postMessage(accion);menu.append(b)}}
 function configurarBusqueda(datos,claro){
+ document.body.classList.add('search');
  document.body.classList.toggle('light',claro);
  const menu=document.getElementById('menu');menu.replaceChildren();
- const input=document.createElement('input'),resultados=document.createElement('div');
+ const header=document.createElement('div'),count=document.createElement('small'),field=document.createElement('div');
+ header.className='search-header';header.append('Pestañas abiertas',count);
+ field.className='search-field';field.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg>';
+ const input=document.createElement('input'),resultados=document.createElement('div');resultados.className='search-list';resultados.setAttribute('role','listbox');
  input.type='search';input.placeholder='Buscar pestañas abiertas';input.setAttribute('aria-label',input.placeholder);
- menu.append(input,resultados);let seleccion=0,filtradas=[];
+ field.append(input);menu.append(header,field,resultados);let seleccion=0,filtradas=[];
  function marcar(){[...resultados.children].forEach((b,i)=>b.setAttribute('aria-selected',String(i===seleccion)));resultados.children[seleccion]?.scrollIntoView({block:'nearest'})}
  function render(){
   const q=input.value.trim().toLocaleLowerCase();filtradas=datos.filter(([id,t,u])=>(t+' '+u).toLocaleLowerCase().includes(q));seleccion=0;resultados.replaceChildren();
-  for(const [id,t,u] of filtradas){const b=document.createElement('button'),titulo=document.createElement('span'),url=document.createElement('small');b.className='search-result';titulo.textContent=t||u;url.textContent=u;b.append(titulo,url);b.onclick=()=>window.ipc.postMessage('ver:'+id);resultados.append(b)}
-  if(!filtradas.length){const p=document.createElement('p');p.textContent='No hay pestañas coincidentes';resultados.append(p)}else marcar();
+  count.textContent=filtradas.length+' de '+datos.length;
+  for(const [id,t,u,icono] of filtradas){
+   const b=document.createElement('button'),icon=document.createElement('span'),texto=document.createElement('span'),titulo=document.createElement('span'),url=document.createElement('small');
+   b.className='search-result';b.setAttribute('role','option');icon.className='search-icon';icon.textContent='▤';
+   if(icono){const img=document.createElement('img');img.alt='';img.onload=()=>icon.replaceChildren(img);img.src=icono;}
+   texto.className='search-text';titulo.textContent=t||u||'Nueva pestaña';url.textContent=u==='about:blank'?'Nueva pestaña':u;
+   texto.append(titulo,url);b.append(icon,texto);b.onclick=()=>window.ipc.postMessage('ver:'+id);resultados.append(b)
+  }
+  if(!filtradas.length){const p=document.createElement('div');p.className='search-empty';p.textContent='No hay pestañas coincidentes';resultados.append(p)}else marcar();
+  window.ipc.postMessage('tab:search:height:'+Math.ceil(menu.getBoundingClientRect().height+24));
  }
  input.oninput=render;
  input.onkeydown=e=>{if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();seleccion=Math.max(0,Math.min(filtradas.length-1,seleccion+(e.key==='ArrowDown'?1:-1)));marcar()}else if(e.key==='Enter'&&filtradas[seleccion]){e.preventDefault();window.ipc.postMessage('ver:'+filtradas[seleccion][0])}};

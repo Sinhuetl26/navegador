@@ -1334,6 +1334,22 @@ fn popup_bounds(window: &Window) -> Rect {
     }
 }
 
+fn busqueda_pestanas_bounds(window: &Window, alto: u32) -> Rect {
+    let mut bounds = popup_bounds(window);
+    let total = window.inner_size();
+    let escala = window.scale_factor();
+    let top = alto_barra(total.height, escala);
+    bounds.size = PhysicalSize::new(
+        ((380.0 * escala) as u32).min(total.width),
+        ((alto.clamp(110, 410) as f64 * escala) as u32).min(total.height.saturating_sub(top)),
+    ).into();
+    bounds.position = PhysicalPosition::new(
+        total.width.saturating_sub(((388.0 * escala) as u32).min(total.width)) as i32,
+        top as i32,
+    ).into();
+    bounds
+}
+
 fn vista_previa_bounds(window: &Window, x: f64) -> Rect {
     let total = window.inner_size();
     let escala = window.scale_factor();
@@ -2948,6 +2964,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut barra_visible = true;
     let mut lateral_visible = false;
     let mut popup: Option<(WebView, &'static str)> = None;
+    let mut altura_busqueda_pestanas = 150;
     let mut preview_hover: Option<(usize, f64)> = None;
     let mut buscar_en: Option<usize> = None;
     let mut consulta_en_pagina = String::new();
@@ -3506,7 +3523,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             Event::UserEvent(Evento::Barra(m)) => {
-                if !m.starts_with("find:") && !matches!(m.as_str(), "descargas:abrir" | "descargas:panel" | "ext:panel" | "popup:ready" | "tab:menu:ready" | "tab:preview:hide")
+                if !m.starts_with("find:") && !matches!(m.as_str(), "descargas:abrir" | "descargas:panel" | "ext:panel" | "popup:ready" | "tab:search" | "tab:menu:ready" | "tab:preview:hide")
+                    && !m.starts_with("tab:search:height:")
                     && !m.starts_with("sug:")
                     && !m.starts_with("ext:toggle:") && !m.starts_with("descargas:mostrar:")
                     && !matches!(m.as_str(), "descargas:carpeta" | "descargas:predeterminada") {
@@ -3593,9 +3611,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             popup = None;
                             let p = proxy.clone();
                             if let Ok(vista) = WebViewBuilder::new().with_environment(entorno.clone())
-                                .with_html(include_str!("menu-pestana.html")).with_bounds(popup_bounds(&window))
+                                .with_html(include_str!("menu-pestana.html")).with_bounds(busqueda_pestanas_bounds(&window, 150))
                                 .with_ipc_handler(move |msg| { let _ = p.send_event(Evento::Barra(msg.body().clone())); })
                                 .build_as_child(&window) { popup = Some((vista, "tab-search")); }
+                        }
+                    }
+                    s if s.starts_with("tab:search:height:") => {
+                        if let Some((vista, "tab-search")) = &popup
+                            && let Ok(alto) = s[18..].parse::<u32>() {
+                            altura_busqueda_pestanas = alto;
+                            let _ = vista.set_bounds(busqueda_pestanas_bounds(&window, alto));
                         }
                     }
                     "tab:menu:ready" => {
@@ -3607,11 +3632,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 cadena_js(&tab.titulo), cadena_js(&tab.url), cadena_js(imagen), tema == Tema::Claro));
                         }
                         if let Some((vista, "tab-search")) = &popup {
-                            let datos: Vec<_> = pestanas.iter().map(|p| (p.id, &p.titulo, &p.url)).collect();
+                            let datos: Vec<_> = pestanas.iter().map(|p| (p.id, &p.titulo, &p.url, &p.favicon)).collect();
                             if let Ok(json) = serde_json::to_string(&datos) {
                                 let _ = vista.evaluate_script(&format!("configurarBusqueda({json},{})", tema == Tema::Claro));
                             }
                             let _ = vista.focus();
+                            if let Some(pagina) = &pestanas[activa].vista {
+                                let _ = pagina.evaluate_script("document.addEventListener('pointerdown',()=>{try{window.ipc.postMessage('popup:dismiss')}catch(_){}},{once:true,capture:true})");
+                            }
                         }
                         if let Some((vista, "tab-menu")) = &popup
                             && let Ok(opciones) = serde_json::to_string(&menu_pestana_opciones) {
@@ -4634,6 +4662,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         let _ = vista.set_bounds(match *tipo {
                             "find" => buscar_bounds(&window),
                             "tab-preview" => vista_previa_bounds(&window, preview_hover.map_or(0.0, |(_,x)| x)),
+                            "tab-search" => busqueda_pestanas_bounds(&window, altura_busqueda_pestanas),
                             _ => popup_bounds(&window),
                         });
                     }
