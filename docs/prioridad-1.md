@@ -3,7 +3,7 @@
 Cada función se verifica y se guarda en un commit independiente.
 
 - [x] Pestañas fijadas, compactas y persistentes.
-- [ ] Grupos de pestañas con nombre, color y opción de contraer.
+- [x] Grupos de pestañas con nombre, color y opción de contraer.
 - [ ] Menú contextual de pestañas.
 - [ ] Indicador de reproducción y control de silencio.
 - [ ] Búsqueda de pestañas abiertas.

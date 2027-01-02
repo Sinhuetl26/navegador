@@ -86,6 +86,12 @@ svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
 .t.a:hover{border-color:var(--accent)}
 .t.fijada{flex-basis:38px;width:38px;padding:0;justify-content:center}
 .t.fijada .tab-title,.t.fijada .tab-close{display:none}
+.t.grouped{border-bottom:2px solid var(--group-color)}
+.t .group-label{font:600 11px 'Segoe UI',sans-serif;color:var(--text);border:1px solid var(--group-color);border-radius:8px;padding:2px 5px;max-width:82px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:none}
+.t.group-hidden{display:none}
+.t.group-collapsed{flex:0 0 110px;width:110px;padding:0 5px;justify-content:center}
+.t.group-collapsed .page-icon,.t.group-collapsed .tab-title,.t.group-collapsed .tab-close{display:none}
+.t.group-collapsed .group-label{max-width:98px}
 @media(prefers-reduced-motion:reduce){.t{transition:none}}
 .t.arr{opacity:.55}
 .t .page-icon{width:16px;height:16px;flex:0 0 16px;object-fit:contain;border-radius:4px;background:var(--favicon-bg)}
@@ -154,7 +160,7 @@ const icons={page:'<svg class="page-icon" viewBox="0 0 24 24" aria-hidden="true"
 let cargando=false, seguro=0, arrastre=null, pendiente=null, evitarClickHasta=0;
 function botonIcono(m,etiqueta,icono,clase=''){const b=document.createElement('button');b.type='button';b.className=clase;b.title=etiqueta;b.setAttribute('aria-label',etiqueta);b.innerHTML=icono;b.onclick=e=>{e.stopPropagation();send(m)};return b}
 function ajustarPestanas(){
- const fila=$('tabs'),lista=$('tab-list'),cantidad=lista.children.length;
+ const fila=$('tabs'),lista=$('tab-list'),cantidad=lista.querySelectorAll('.t:not(.group-hidden)').length;
  if(!cantidad){lista.style.width='0px';lista.dataset.overflow='false';return}
  const estilo=getComputedStyle(fila),gapFila=parseFloat(estilo.columnGap)||0;
  const padding=(parseFloat(estilo.paddingLeft)||0)+(parseFloat(estilo.paddingRight)||0);
@@ -162,9 +168,9 @@ function ajustarPestanas(){
   (parseFloat(getComputedStyle($('drag-space')).minWidth)||0)+$('window-controls').offsetWidth;
  const disponible=Math.max(0,fila.clientWidth-padding-fijo-gapFila*4);
  const gapPestana=parseFloat(getComputedStyle(lista).columnGap)||0;
- const fijadas=lista.querySelectorAll('.fijada').length,normales=cantidad-fijadas;
- const ancho=normales?Math.max(92,Math.min(280,Math.floor((disponible-fijadas*38-gapPestana*(cantidad-1))/normales))):0;
- const contenido=fijadas*38+normales*ancho+gapPestana*(cantidad-1);
+ const fijadas=lista.querySelectorAll('.fijada').length,colapsadas=lista.querySelectorAll('.group-collapsed').length,normales=cantidad-fijadas-colapsadas;
+ const ancho=normales?Math.max(92,Math.min(280,Math.floor((disponible-fijadas*38-colapsadas*110-gapPestana*(cantidad-1))/normales))):0;
+ const contenido=fijadas*38+colapsadas*110+normales*ancho+gapPestana*(cantidad-1);
  lista.style.setProperty('--tab-width',ancho+'px');
  lista.style.width=Math.min(disponible,contenido)+'px';
  lista.dataset.overflow=contenido>disponible?'true':'false';
@@ -196,10 +202,12 @@ function menuExpanded(open){$('brand').setAttribute('aria-expanded',open?'true':
 function pintar(tabs,activa,dir,marcado,carga){
  if(arrastre){pendiente=[tabs,activa,dir,marcado,carga];return}
  const lista=$('tab-list'),anteriorActiva=lista.querySelector('.t.a')?.dataset.id;
+ const layoutAnterior=lista.dataset.layout;
+ const gruposVistos=new Set();
  const fijadasAnterior=lista.querySelectorAll('.fijada').length;
  const ordenAnterior=[...lista.children].map(d=>d.dataset.id).join(',');
  const existentes=new Map([...lista.children].map(d=>[Number(d.dataset.id),d])),ids=new Set();
- const nodos=tabs.map(([id,t,favicon,fijada])=>{
+ const nodos=tabs.map(([id,t,favicon,fijada,grupo])=>{
   let d=existentes.get(id);
   if(!d){
    d=document.createElement('div');d.dataset.id=id;d.setAttribute('role','tab');
@@ -209,7 +217,16 @@ function pintar(tabs,activa,dir,marcado,carga){
    d.oncontextmenu=e=>{e.preventDefault();send('tab:context:'+id+':'+e.clientX)};
    d.onpointerdown=e=>{if(e.button!==0||e.target.closest('button'))return;arrastre={id,d,iniX:e.clientX,movido:false}}
   }else conservarIcono(d,favicon);
-  const clase='t'+(id===activa?' a':'')+(fijada?' fijada':'');if(d.className!==clase)d.className=clase;
+  const primero=grupo&&!gruposVistos.has(grupo.id);if(grupo)gruposVistos.add(grupo.id);
+  const clase='t'+(id===activa?' a':'')+(fijada?' fijada':'')+(grupo?' grouped':'')+(grupo?.contraido?(primero?' group-collapsed':' group-hidden'):'');if(d.className!==clase)d.className=clase;
+  let etiqueta=d.querySelector('.group-label');
+  if(primero){
+   if(!etiqueta){etiqueta=document.createElement('button');etiqueta.className='group-label';d.prepend(etiqueta)}
+   etiqueta.textContent=grupo.nombre;etiqueta.style.setProperty('--group-color',grupo.color);
+   etiqueta.onclick=e=>{e.stopPropagation();send('tab:group:toggle:'+grupo.id)};
+   etiqueta.oncontextmenu=e=>{e.preventDefault();e.stopPropagation();send('tab:group:menu:'+grupo.id+':'+e.clientX)};
+  }else if(etiqueta)etiqueta.remove();
+  if(grupo)d.style.setProperty('--group-color',grupo.color);else d.style.removeProperty('--group-color');
   const elegida=String(id===activa);if(d.getAttribute('aria-selected')!==elegida)d.setAttribute('aria-selected',elegida);
   if(d.title!==t)d.title=t;
   const titulo=d.querySelector('.tab-title');if(titulo.textContent!==t)titulo.textContent=t;
@@ -217,7 +234,8 @@ function pintar(tabs,activa,dir,marcado,carga){
  });
  for(let i=0;i<nodos.length;i++)if(lista.children[i]!==nodos[i])lista.insertBefore(nodos[i],lista.children[i]||null);
  for(const d of [...lista.children])if(!ids.has(Number(d.dataset.id)))d.remove();
- if(fijadasAnterior!==lista.querySelectorAll('.fijada').length||ordenAnterior!==[...lista.children].map(d=>d.dataset.id).join(','))ajustarPestanas();
+ lista.dataset.layout=tabs.map(([id,,,,g])=>id+':'+(g?.id||'')+':'+(g?.contraido||false)).join(',');
+ if(layoutAnterior!==lista.dataset.layout||fijadasAnterior!==lista.querySelectorAll('.fijada').length||ordenAnterior!==[...lista.children].map(d=>d.dataset.id).join(','))ajustarPestanas();
  else if(anteriorActiva!==String(activa))lista.querySelector('.t.a')?.scrollIntoView({block:'nearest',inline:'nearest'});
  if(document.activeElement!==url)url.value=dir;
  $('star').classList.toggle('active',marcado);cargando=carga;$('rec').title=carga?'Detener':'Recargar';$('rec').setAttribute('aria-label',$('rec').title);
@@ -743,6 +761,27 @@ struct Pestana {
     visible: bool,
     fallo: bool,
     fijada: bool,
+    grupo: Option<u64>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct GrupoPestanas {
+    id: u64,
+    nombre: String,
+    color: String,
+    contraido: bool,
+}
+
+fn color_grupo_valido(color: &str) -> bool {
+    color.len() == 7 && color.starts_with('#') && color[1..].bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn guardar_grupos(grupos: &[GrupoPestanas]) {
+    if !privado()
+        && let Ok(json) = serde_json::to_vec(grupos)
+    {
+        let _ = fs::write(carpeta().join("grupos-pestanas.json"), json);
+    }
 }
 
 // Conserva únicamente los iconos de las pestañas abiertas de este perfil.
@@ -978,13 +1017,57 @@ fn reordenar(pestanas: &mut Vec<Pestana>, activa: &mut usize, id: usize, pos: us
     };
     let activa_id = pestanas[*activa].id;
     let fijadas = pestanas.iter().filter(|p| p.fijada).count();
-    let destino = if pestanas[desde].fijada {
+    let mut destino = if pestanas[desde].fijada {
         pos.min(fijadas.saturating_sub(1))
     } else {
         pos.max(fijadas).min(pestanas.len() - 1)
     };
+    if let Some(grupo) = pestanas[desde].grupo {
+        let primero = pestanas
+            .iter()
+            .position(|p| p.grupo == Some(grupo))
+            .unwrap_or(desde);
+        let ultimo = pestanas
+            .iter()
+            .rposition(|p| p.grupo == Some(grupo))
+            .unwrap_or(desde);
+        destino = destino.clamp(primero, ultimo);
+    } else if pestanas[destino].grupo.is_some() {
+        let grupo = pestanas[destino].grupo;
+        let primero = pestanas
+            .iter()
+            .position(|p| p.grupo == grupo)
+            .unwrap_or(destino);
+        let ultimo = pestanas
+            .iter()
+            .rposition(|p| p.grupo == grupo)
+            .unwrap_or(destino);
+        destino = if desde < primero {
+            primero.saturating_sub(1)
+        } else {
+            (ultimo + 1).min(pestanas.len() - 1)
+        };
+    }
     let pestana = pestanas.remove(desde);
     pestanas.insert(destino, pestana);
+    if let Some(i) = pestanas.iter().position(|p| p.id == activa_id) {
+        *activa = i;
+    }
+}
+
+fn asignar_grupo(pestanas: &mut Vec<Pestana>, activa: &mut usize, id: usize, grupo: Option<u64>) {
+    let Some(desde) = pestanas.iter().position(|p| p.id == id && !p.fijada) else {
+        return;
+    };
+    let activa_id = pestanas[*activa].id;
+    let anterior = pestanas[desde].grupo;
+    let mut tab = pestanas.remove(desde);
+    tab.grupo = grupo;
+    let destino = grupo
+        .or(anterior)
+        .and_then(|g| pestanas.iter().rposition(|p| p.grupo == Some(g)))
+        .map_or(pestanas.len(), |i| i + 1);
+    pestanas.insert(destino, tab);
     if let Some(i) = pestanas.iter().position(|p| p.id == activa_id) {
         *activa = i;
     }
@@ -1056,8 +1139,8 @@ fn menu_pestana_bounds(window: &Window, x: f64, opciones: usize) -> Rect {
     let escala = window.scale_factor();
     let ancho = ((220.0 * escala) as u32).min(total.width);
     let arriba = ((42.0 * escala) as u32).min(total.height);
-    let alto =
-        (((14 + 38 * opciones) as f64 * escala) as u32).min(total.height.saturating_sub(arriba));
+    let alto = ((200.max(14 + 38 * opciones) as f64 * escala) as u32)
+        .min(total.height.saturating_sub(arriba));
     Rect {
         position: PhysicalPosition::new(
             ((x.max(0.0) * escala) as u32).min(total.width.saturating_sub(ancho)) as i32,
@@ -2200,6 +2283,10 @@ fn guardar_estado_sesion(pestanas: &[Pestana]) {
         if let Ok(json) = serde_json::to_vec(&fijadas) {
             let _ = fs::write(carpeta().join("fijadas.json"), json);
         }
+        let grupos: Vec<_> = pestanas.iter().map(|p| (&p.url, p.grupo)).collect();
+        if let Ok(json) = serde_json::to_vec(&grupos) {
+            let _ = fs::write(carpeta().join("pestanas-grupos.json"), json);
+        }
     }
 }
 
@@ -2449,6 +2536,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default()
     };
+    let mut grupos: Vec<GrupoPestanas> = if privado() {
+        Vec::new()
+    } else {
+        fs::read(carpeta().join("grupos-pestanas.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
+    };
+    let membresias: Vec<(String, Option<u64>)> = if privado() {
+        Vec::new()
+    } else {
+        fs::read(carpeta().join("pestanas-grupos.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
+    };
     // Las pestañas restauradas se crean sin WebView; solo la activa se carga al arrancar.
     let mut pestanas: Vec<Pestana> = sesion
         .into_iter()
@@ -2456,6 +2559,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map(|(id, (url, titulo))| Pestana {
             id,
             fijada: fijadas.get(id).is_some_and(|(u, f)| u == &url && *f),
+            grupo: membresias
+                .get(id)
+                .filter(|(u, _)| u == &url)
+                .and_then(|(_, g)| *g)
+                .filter(|g| {
+                    grupos.iter().any(|grupo| grupo.id == *g)
+                        && !fijadas.get(id).is_some_and(|(u, f)| u == &url && *f)
+                }),
             vista: None,
             favicon: favicons_sesion.get(&url).cloned(),
             url,
@@ -3013,10 +3124,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     s if s.starts_with("tab:context:") => {
                         if let Some((id, x)) = s[12..].split_once(':').and_then(|(id,x)| Some((id.parse::<usize>().ok()?, x.parse::<f64>().ok()?)))
                             && let Some(tab) = pestanas.iter().find(|p| p.id == id) {
-                            menu_pestana_opciones = vec![
-                                ((if tab.fijada { "Desfijar pestaña" } else { "Fijar pestaña" }).into(), format!("tab:pin:{id}")),
-                                ("Cerrar pestaña".into(), format!("cerrar:{id}")),
-                            ];
+                            menu_pestana_opciones = vec![((if tab.fijada { "Desfijar pestaña" } else { "Fijar pestaña" }).into(), format!("tab:pin:{id}"))];
+                            if !tab.fijada {
+                                menu_pestana_opciones.push(("Nuevo grupo…".into(), format!("form:tab:group:create:{id}:")));
+                                for grupo in &grupos {
+                                    if tab.grupo != Some(grupo.id) {
+                                        menu_pestana_opciones.push((format!("Mover a {}", grupo.nombre), format!("tab:group:add:{id}:{}", grupo.id)));
+                                    }
+                                }
+                                if tab.grupo.is_some() { menu_pestana_opciones.push(("Quitar del grupo".into(), format!("tab:group:remove:{id}"))); }
+                            }
+                            menu_pestana_opciones.push(("Cerrar pestaña".into(), format!("cerrar:{id}")));
                             let p = proxy.clone();
                             if let Ok(vista) = WebViewBuilder::new().with_environment(entorno.clone())
                                 .with_html(include_str!("menu-pestana.html"))
@@ -3029,11 +3147,69 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         if let Some(id) = s[8..].parse::<usize>().ok()
                             && let Some(i) = pestanas.iter().position(|p| p.id == id) {
                             pestanas[i].fijada = !pestanas[i].fijada;
+                            if pestanas[i].fijada { pestanas[i].grupo = None; }
                             let cantidad = pestanas.iter().filter(|p| p.fijada).count();
                             let destino = if pestanas[i].fijada { cantidad.saturating_sub(1) } else { cantidad };
                             reordenar(&mut pestanas, &mut activa, id, destino);
                             guardar_sesion = true;
                             ultimo_render_barra.clear();
+                        }
+                    }
+                    s if s.starts_with("tab:group:menu:") => {
+                        if let Some((id,x)) = s.strip_prefix("tab:group:menu:").and_then(|s| s.split_once(':'))
+                            .and_then(|(id,x)| Some((id.parse::<u64>().ok()?, x.parse::<f64>().ok()?)))
+                            && let Some(grupo) = grupos.iter().find(|g| g.id == id) {
+                            menu_pestana_opciones = vec![
+                                ((if grupo.contraido { "Expandir grupo" } else { "Contraer grupo" }).into(), format!("tab:group:toggle:{id}")),
+                                ("Editar nombre y color…".into(), format!("form:tab:group:update:{id}:")),
+                                ("Eliminar grupo".into(), format!("tab:group:delete:{id}")),
+                            ];
+                            let p = proxy.clone();
+                            if let Ok(vista) = WebViewBuilder::new().with_environment(entorno.clone())
+                                .with_html(include_str!("menu-pestana.html")).with_bounds(menu_pestana_bounds(&window,x,menu_pestana_opciones.len()))
+                                .with_ipc_handler(move |msg| { let _ = p.send_event(Evento::Barra(msg.body().clone())); }).build_as_child(&window) {
+                                popup = Some((vista,"tab-menu"));
+                            }
+                        }
+                    }
+                    s if s.starts_with("tab:group:create:") || s.starts_with("tab:group:update:") => {
+                        let crear = s.starts_with("tab:group:create:");
+                        if let Some((id, datos)) = s[17..].split_once(':') && let Ok(id) = id.parse::<u64>()
+                            && let Ok(datos) = serde_json::from_str::<HashMap<String,String>>(datos) {
+                            let nombre = datos.get("nombre").map(|s| s.trim()).unwrap_or("");
+                            let color = datos.get("color").map(String::as_str).unwrap_or("");
+                            if !nombre.is_empty() && nombre.chars().count() <= 40 && !nombre.chars().any(char::is_control) && color_grupo_valido(color) {
+                                if crear && pestanas.iter().any(|p| p.id as u64 == id && !p.fijada) {
+                                    let gid = rand::random::<u64>() & ((1u64 << 53)-1);
+                                    if !grupos.iter().any(|g| g.id == gid) {
+                                        grupos.push(GrupoPestanas {id:gid,nombre:nombre.into(),color:color.into(),contraido:false});
+                                        asignar_grupo(&mut pestanas,&mut activa,id as usize,Some(gid));
+                                    }
+                                } else if !crear && let Some(g) = grupos.iter_mut().find(|g| g.id == id) {
+                                    g.nombre = nombre.into(); g.color = color.into();
+                                }
+                                guardar_grupos(&grupos); guardar_sesion = true; ultimo_render_barra.clear();
+                            }
+                        }
+                    }
+                    s if s.starts_with("tab:group:add:") => {
+                        if let Some((id,gid)) = s[14..].split_once(':').and_then(|(a,b)| Some((a.parse::<usize>().ok()?,b.parse::<u64>().ok()?)))
+                            && grupos.iter().any(|g| g.id == gid) {
+                            asignar_grupo(&mut pestanas,&mut activa,id,Some(gid)); guardar_sesion=true; ultimo_render_barra.clear();
+                        }
+                    }
+                    s if s.starts_with("tab:group:remove:") => {
+                        if let Ok(id) = s[17..].parse::<usize>() { asignar_grupo(&mut pestanas,&mut activa,id,None); guardar_sesion=true; ultimo_render_barra.clear(); }
+                    }
+                    s if s.starts_with("tab:group:toggle:") => {
+                        if let Ok(id) = s[17..].parse::<u64>() && let Some(g) = grupos.iter_mut().find(|g| g.id == id) {
+                            g.contraido = !g.contraido; guardar_grupos(&grupos); guardar_sesion=true; ultimo_render_barra.clear();
+                        }
+                    }
+                    s if s.starts_with("tab:group:delete:") => {
+                        if let Ok(id) = s[17..].parse::<u64>() {
+                            grupos.retain(|g| g.id != id); for p in &mut pestanas { if p.grupo == Some(id) { p.grupo = None; } }
+                            guardar_grupos(&grupos); guardar_sesion=true; ultimo_render_barra.clear();
                         }
                     }
                     "privado:abrir" => {
@@ -3853,6 +4029,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             if let Some(i) = pestanas.iter().position(|t| t.id == id) {
                                 activa = i;
                                 pestanas[i].fallo = false;
+                                if let Some(gid) = pestanas[i].grupo && let Some(g) = grupos.iter_mut().find(|g| g.id == gid) && g.contraido {
+                                    g.contraido = false;
+                                    guardar_grupos(&grupos);
+                                }
                             }
                         } else if let Some((id, pos)) =
                             otro.strip_prefix("mover:").and_then(|x| x.split_once(':'))
@@ -3965,6 +4145,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 visible: false,
                 fallo: false,
                 fijada: false,
+                grupo: None,
             });
             siguiente += 1;
             activa = pestanas.len() - 1;
@@ -3972,7 +4153,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         let selected_migrated_tab = !abrir_multiples.is_empty();
         for url in abrir_multiples.drain(..) {
-            pestanas.push(Pestana { id:siguiente,vista:None,url,titulo:"Nueva pestaña".into(),favicon:None,cargando:false,visible:false,fallo:false,fijada:false });
+            pestanas.push(Pestana { id:siguiente,vista:None,url,titulo:"Nueva pestaña".into(),favicon:None,cargando:false,visible:false,fallo:false,fijada:false,grupo:None });
             siguiente+=1;
             guardar_sesion=true;
         }
@@ -4068,10 +4249,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .iter()
                 .map(|t| {
                     format!(
-                        "[{},{},{},{}]",
+                        "[{},{},{},{},{}]",
                         t.id,
                         cadena_js(&t.titulo),
-                        cadena_js(t.favicon.as_deref().unwrap_or("")), t.fijada
+                        cadena_js(t.favicon.as_deref().unwrap_or("")), t.fijada,
+                        serde_json::to_string(&grupos.iter().find(|g| Some(g.id) == t.grupo)).unwrap_or_else(|_| "null".into())
                     )
                 })
                 .collect();
@@ -4144,6 +4326,7 @@ mod tests {
             visible: false,
             fallo: false,
             fijada,
+            grupo: None,
         };
         let mut tabs = vec![
             crear(0, true),
@@ -4163,6 +4346,45 @@ mod tests {
             tabs.iter().map(|p| p.id).collect::<Vec<_>>(),
             vec![1, 0, 3, 2]
         );
+    }
+
+    #[test]
+    fn grupos_mueven_pestanas_y_conservan_la_activa() {
+        let crear = |id, fijada| Pestana {
+            id,
+            vista: None,
+            url: String::new(),
+            titulo: String::new(),
+            favicon: None,
+            cargando: false,
+            visible: false,
+            fallo: false,
+            fijada,
+            grupo: None,
+        };
+        let mut tabs = vec![
+            crear(0, true),
+            crear(1, false),
+            crear(2, false),
+            crear(3, false),
+        ];
+        let mut activa = 2;
+        asignar_grupo(&mut tabs, &mut activa, 1, Some(42));
+        asignar_grupo(&mut tabs, &mut activa, 3, Some(42));
+        assert_eq!(
+            tabs.iter().map(|p| p.id).collect::<Vec<_>>(),
+            vec![0, 2, 1, 3]
+        );
+        assert_eq!(tabs[activa].id, 2);
+        asignar_grupo(&mut tabs, &mut activa, 0, Some(42));
+        assert_eq!(tabs[0].grupo, None);
+        asignar_grupo(&mut tabs, &mut activa, 1, None);
+        assert_eq!(
+            tabs.iter().map(|p| p.id).collect::<Vec<_>>(),
+            vec![0, 2, 3, 1]
+        );
+        assert!(color_grupo_valido("#83b7ff"));
+        assert!(!color_grupo_valido("azul"));
     }
 
     #[test]
@@ -4539,7 +4761,7 @@ mod tests {
         assert!(BARRA.contains("function iconoPagina(favicon)"));
         assert!(BARRA.contains("favicon.startsWith('data:image/png;base64,')"));
         assert!(BARRA.contains("image.onerror=()=>image.replaceWith(fallback)"));
-        assert!(BARRA.contains("([id,t,favicon,fijada])"));
+        assert!(BARRA.contains("([id,t,favicon,fijada,grupo])"));
         assert!(BARRA.contains("overflow-x:auto"));
     }
 

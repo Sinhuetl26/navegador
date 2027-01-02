@@ -1,6 +1,15 @@
 <!doctype html><html lang="es"><meta charset="utf-8"><style>
 :root{color-scheme:dark;font:13px 'Segoe UI',sans-serif;color:#edf3ff;background:#202735}body{margin:0;padding:6px}button{display:block;width:100%;border:0;border-radius:7px;background:transparent;color:inherit;text-align:left;padding:9px 11px;font:inherit;cursor:pointer}button:hover,button:focus-visible{background:#354155;outline:none}body.light{color-scheme:light;background:#f4f6fa;color:#172033}body.light button:hover{background:#dce3ee}
+input{box-sizing:border-box;width:100%;margin:5px 0;padding:7px;border:1px solid #66738a;border-radius:6px;background:transparent;color:inherit}label{display:block;padding:5px}
 </style><body><main id="menu"></main><script>
-function configurarMenu(opciones,claro){document.body.classList.toggle('light',claro);const menu=document.getElementById('menu');menu.replaceChildren();for(const [nombre,accion] of opciones){const b=document.createElement('button');b.textContent=nombre;b.onclick=()=>window.ipc.postMessage(accion);menu.append(b)}}
+function formularioGrupo(accion,datos={}){
+ const menu=document.getElementById('menu');menu.replaceChildren();
+ const nombre=document.createElement('input');nombre.placeholder='Nombre del grupo';nombre.maxLength=40;nombre.value=datos.nombre||'';
+ const color=document.createElement('input');color.type='color';color.value=datos.color||'#83b7ff';
+ const guardar=document.createElement('button');guardar.textContent='Guardar grupo';
+ guardar.onclick=()=>{if(nombre.value.trim())window.ipc.postMessage(accion+JSON.stringify({nombre:nombre.value.trim(),color:color.value}))};
+ menu.append(nombre,color,guardar);nombre.focus();nombre.onkeydown=e=>{if(e.key==='Enter')guardar.click()};
+}
+function configurarMenu(opciones,claro){document.body.classList.toggle('light',claro);const menu=document.getElementById('menu');menu.replaceChildren();for(const [nombre,accion,datos] of opciones){const b=document.createElement('button');b.textContent=nombre;b.onclick=()=>accion.startsWith('form:')?formularioGrupo(accion.slice(5),datos):window.ipc.postMessage(accion);menu.append(b)}}
 addEventListener('keydown',e=>{if(e.key==='Escape')window.ipc.postMessage('popup:close')});window.ipc.postMessage('tab:menu:ready');
 </script></body></html>
