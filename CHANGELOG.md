@@ -1,5 +1,17 @@
 # Notas de versión
 
+## 0.1.6
+
+- Pestañas fijadas y grupos con persistencia, menú contextual ampliado y recuperación de pestañas cerradas.
+- Búsqueda de pestañas abiertas con favicons y panel de tamaño adaptable.
+- Vista previa de pestañas, indicador de audio y control de silencio por pestaña.
+- Búsqueda de texto en la página, atajos de navegación y barra de herramientas configurable.
+- Control de imagen en imagen cuando la página y WebView2 lo permiten.
+- Instantánea de sesión con recuperación de la pestaña activa y respaldo de lectura de sesiones anteriores.
+- Escenarios locales y herramientas para medir y resumir el consumo de recursos.
+
+La comparación controlada con Firefox y la recuperación tras un cierre inesperado real siguen pendientes de validación. Las ventanas emergentes solicitadas por las páginas se abren actualmente como pestañas.
+
 ## 0.1.5
 
 - Barra de marcadores bajo la navegación con favicons persistentes.

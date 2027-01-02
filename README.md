@@ -6,9 +6,14 @@ Navegador ligero para Windows, escrito en Rust y basado en Microsoft Edge WebVie
 
 ## Descargar
 
-La versión **0.1.5** está disponible en [GitHub Releases](https://github.com/Sinhuetl26/navegador/releases/tag/v0.1.5). Descarga `Navegador-Setup-0.1.5.exe` o el bundle `Navegador-WiX-Setup-0.1.5.exe`; también puedes instalar `Navegador-0.1.5.msi` directamente. Cada instalador incluye un archivo `.sha256` para verificarlo.
+La versión **0.1.6** se distribuye mediante [GitHub Releases](https://github.com/Sinhuetl26/navegador/releases/tag/v0.1.6). Descarga `Navegador-Setup-0.1.6.exe` o el bundle `Navegador-WiX-Setup-0.1.6.exe`. También puedes instalar `Navegador-0.1.6.msi` directamente. Cada instalador incluye un archivo `.sha256` para verificarlo.
 
 ## Funciones
+
+- Pestañas fijadas y agrupadas, búsqueda de pestañas abiertas y recuperación de pestañas cerradas.
+- Vista previa, controles de audio, búsqueda en la página y atajos de navegación.
+- Barra de herramientas configurable y recuperación de sesiones mediante instantáneas.
+- Pruebas locales de estabilidad y medición de recursos descritas en [Prioridad 3](docs/prioridad-3.md).
 
 - Pestañas que se pueden crear, cerrar y reordenar arrastrándolas.
 - Resaltado de pestañas al pasar el mouse y actualizaciones de la barra agrupadas para reducir trabajo repetido.
