@@ -210,11 +210,12 @@ function pintar(tabs,activa,dir,marcado,carga){
  const nodos=tabs.map(([id,t,favicon,fijada,grupo])=>{
   let d=existentes.get(id);
   if(!d){
-   d=document.createElement('div');d.dataset.id=id;d.setAttribute('role','tab');
+   d=document.createElement('div');d.dataset.id=id;d.setAttribute('role','tab');d.tabIndex=0;
    const s=document.createElement('span');s.className='tab-title';
    d.append(iconoPagina(favicon),s,botonIcono('cerrar:'+id,'Cerrar pestaña',icons.close,'tab-close'));
    d.onclick=()=>{if(Date.now()<evitarClickHasta)return;send('ver:'+id)};
    d.oncontextmenu=e=>{e.preventDefault();send('tab:context:'+id+':'+e.clientX)};
+   d.onkeydown=e=>{if(e.target!==d)return;if(e.key==='Enter'||e.key===' '){e.preventDefault();send('ver:'+id)}else if(e.key==='ContextMenu'||(e.shiftKey&&e.key==='F10')){e.preventDefault();send('tab:context:'+id+':'+d.getBoundingClientRect().left)}};
    d.onpointerdown=e=>{if(e.button!==0||e.target.closest('button'))return;arrastre={id,d,iniX:e.clientX,movido:false}}
   }else conservarIcono(d,favicon);
   const primero=grupo&&!gruposVistos.has(grupo.id);if(grupo)gruposVistos.add(grupo.id);
@@ -1071,6 +1072,22 @@ fn asignar_grupo(pestanas: &mut Vec<Pestana>, activa: &mut usize, id: usize, gru
     if let Some(i) = pestanas.iter().position(|p| p.id == activa_id) {
         *activa = i;
     }
+}
+
+fn candidatas_cierre(pestanas: &[Pestana], referencia: usize, todas: bool) -> Vec<usize> {
+    pestanas
+        .iter()
+        .enumerate()
+        .filter(|(i, p)| {
+            !p.fijada
+                && if todas {
+                    *i != referencia
+                } else {
+                    *i > referencia
+                }
+        })
+        .map(|(_, p)| p.id)
+        .collect()
 }
 
 fn alto_barra(total_height: u32, scale_factor: f64) -> u32 {
@@ -2647,6 +2664,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut enfocar_nueva = false;
         let mut abrir_multiples: Vec<String> = Vec::new();
         let mut cerrar: Option<usize> = None;
+        let mut cerrar_lote: Vec<usize> = Vec::new();
         let mut refrescar = false;
         let mut guardar_sesion = false;
         let mut guardar_visitas = false;
@@ -3125,6 +3143,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         if let Some((id, x)) = s[12..].split_once(':').and_then(|(id,x)| Some((id.parse::<usize>().ok()?, x.parse::<f64>().ok()?)))
                             && let Some(tab) = pestanas.iter().find(|p| p.id == id) {
                             menu_pestana_opciones = vec![((if tab.fijada { "Desfijar pestaña" } else { "Fijar pestaña" }).into(), format!("tab:pin:{id}"))];
+                            menu_pestana_opciones.push(("Nueva pestaña".into(), "nueva".into()));
+                            menu_pestana_opciones.push(("Duplicar pestaña".into(), format!("tab:duplicate:{id}")));
+                            menu_pestana_opciones.push(("Recargar pestaña".into(), format!("tab:reload:{id}")));
                             if !tab.fijada {
                                 menu_pestana_opciones.push(("Nuevo grupo…".into(), format!("form:tab:group:create:{id}:")));
                                 for grupo in &grupos {
@@ -3134,6 +3155,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 }
                                 if tab.grupo.is_some() { menu_pestana_opciones.push(("Quitar del grupo".into(), format!("tab:group:remove:{id}"))); }
                             }
+                            if pestanas.iter().any(|p| p.id != id && !p.fijada) {
+                                menu_pestana_opciones.push(("Cerrar las demás".into(), format!("tab:close-others:{id}")));
+                            }
+                            if let Some(i) = pestanas.iter().position(|p| p.id == id)
+                                && pestanas[i+1..].iter().any(|p| !p.fijada) {
+                                menu_pestana_opciones.push(("Cerrar a la derecha".into(), format!("tab:close-right:{id}")));
+                            }
+                            if !cerradas.is_empty() { menu_pestana_opciones.push(("Reabrir última cerrada".into(), "k:T".into())); }
                             menu_pestana_opciones.push(("Cerrar pestaña".into(), format!("cerrar:{id}")));
                             let p = proxy.clone();
                             if let Ok(vista) = WebViewBuilder::new().with_environment(entorno.clone())
@@ -3141,6 +3170,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 .with_bounds(menu_pestana_bounds(&window, x, menu_pestana_opciones.len()))
                                 .with_ipc_handler(move |msg| { let _ = p.send_event(Evento::Barra(msg.body().clone())); })
                                 .build_as_child(&window) { popup = Some((vista, "tab-menu")); }
+                        }
+                    }
+                    s if s.starts_with("tab:duplicate:") => {
+                        if let Ok(id) = s[14..].parse::<usize>() && let Some(p) = pestanas.iter().find(|p| p.id == id) { abrir = Some(p.url.clone()); }
+                    }
+                    s if s.starts_with("tab:reload:") => {
+                        if let Ok(id) = s[11..].parse::<usize>() && let Some(i) = pestanas.iter().position(|p| p.id == id) {
+                            if let Some(v) = &pestanas[i].vista {
+                                if pestanas[i].url != INICIO && pestanas[i].url != AJUSTES { let _ = v.load_url(&pestanas[i].url); }
+                            } else { activa = i; pestanas[i].fallo = false; }
+                        }
+                    }
+                    s if s.starts_with("tab:close-others:") || s.starts_with("tab:close-right:") => {
+                        let otras = s.starts_with("tab:close-others:");
+                        let id = s.split(':').last().and_then(|s| s.parse::<usize>().ok());
+                        if let Some(i) = id.and_then(|id| pestanas.iter().position(|p| p.id == id)) {
+                            cerrar_lote = candidatas_cierre(&pestanas, i, otras);
+                            if otras { activa = i; }
                         }
                     }
                     s if s.starts_with("tab:pin:") => {
@@ -4120,7 +4167,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
-        if let Some(i) = cerrar.and_then(|id| pestanas.iter().position(|t| t.id == id)) {
+        if let Some(id) = cerrar { cerrar_lote.push(id); }
+        for id in cerrar_lote {
+          if let Some(i) = pestanas.iter().position(|t| t.id == id) {
             media_activa.remove(&pestanas[i].id);
             suspensiones_pendientes.remove(&pestanas[i].id);
             popup = None;
@@ -4128,10 +4177,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if i < activa || activa >= pestanas.len() {
                 activa = activa.saturating_sub(1);
             }
-            if pestanas.is_empty() {
-                abrir = Some(INICIO.into());
-            }
             guardar_sesion = true;
+          }
+        }
+        if pestanas.is_empty() && guardar_sesion {
+            abrir = Some(INICIO.into());
         }
         if let Some(u) = abrir {
             enfocar_nueva = u == INICIO;
@@ -4346,6 +4396,8 @@ mod tests {
             tabs.iter().map(|p| p.id).collect::<Vec<_>>(),
             vec![1, 0, 3, 2]
         );
+        assert_eq!(candidatas_cierre(&tabs, 2, true), vec![2]);
+        assert_eq!(candidatas_cierre(&tabs, 2, false), vec![2]);
     }
 
     #[test]

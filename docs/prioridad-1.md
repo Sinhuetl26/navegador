@@ -4,7 +4,7 @@ Cada función se verifica y se guarda en un commit independiente.
 
 - [x] Pestañas fijadas, compactas y persistentes.
 - [x] Grupos de pestañas con nombre, color y opción de contraer.
-- [ ] Menú contextual de pestañas.
+- [x] Menú contextual de pestañas con apertura, duplicación, recarga, cierre múltiple y acciones de grupos.
 - [ ] Indicador de reproducción y control de silencio.
 - [ ] Búsqueda de pestañas abiertas.
 - [ ] Previsualizaciones de pestañas cuando el runtime lo permita.
