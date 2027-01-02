@@ -1586,6 +1586,7 @@ fn crear_vista(
         .with_hotkeys_zoom(true)
         .with_initialization_script(ATAJOS)
         .with_initialization_script(OBSERVAR_MEDIA)
+        .with_initialization_script(include_str!("atajos-navegacion.js"))
         .with_initialization_script_for_main_only(include_str!("buscar-en-pagina.js"), false)
         // Filtra los anuncios de YouTube en la propia pagina, tambien dentro de iframes.
         .with_initialization_script_for_main_only(include_str!("youtube.js"), false)
@@ -1604,6 +1605,8 @@ fn crear_vista(
                 if let Ok([actual, total]) = serde_json::from_str::<[usize; 2]>(json) {
                     let _ = p1.send_event(Evento::Find(id, actual, total));
                 }
+            } else if let Some(accion) = m.body().strip_prefix("shortcut:") {
+                let _ = p1.send_event(Evento::Atajo(id, format!("shortcut:{accion}")));
             } else if let Some(k) = m.body().strip_prefix("k:") {
                 let _ = p1.send_event(Evento::Atajo(id, k.to_string()));
             } else if let Some(value) = m.body().strip_prefix("media:") {
@@ -2101,8 +2104,9 @@ fn render_barra(tema: Tema) -> String {
         .replace(
             "</body>",
             &format!(
-                "<script>{} aplicarBarraPersonalizada({});</script></body>",
+                "<script>{} {} aplicarBarraPersonalizada({});</script></body>",
                 include_str!("barra-personalizada.js"),
+                include_str!("atajos-navegacion.js"),
                 serde_json::to_string(&orden_barra()).unwrap_or_else(|_| "[]".into())
             ),
         )
@@ -2115,6 +2119,24 @@ fn validar_orden_barra(orden: &[String]) -> bool {
             .iter()
             .enumerate()
             .all(|(i, id)| permitidos.contains(&id.as_str()) && !orden[..i].contains(id))
+}
+
+fn destino_atajo(accion: &str, actual: usize, cantidad: usize) -> Option<usize> {
+    if cantidad == 0 || actual >= cantidad {
+        return None;
+    }
+    match accion {
+        "siguiente" => Some((actual + 1) % cantidad),
+        "anterior" => Some((actual + cantidad - 1) % cantidad),
+        _ => {
+            let numero = accion.strip_prefix("numero:")?.parse::<usize>().ok()?;
+            match numero {
+                1..=8 if numero <= cantidad => Some(numero - 1),
+                9 => Some(cantidad - 1),
+                _ => None,
+            }
+        }
+    }
 }
 
 fn orden_barra() -> Vec<String> {
@@ -3409,6 +3431,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             Event::UserEvent(Evento::Atajo(id, k)) if pestanas[activa].id == id => {
                 refrescar = true;
+                if k.starts_with("shortcut:") {
+                    let _ = proxy.send_event(Evento::Barra(k));
+                    return;
+                }
                 match k.as_str() {
                     "t" => abrir = Some(INICIO.into()),
                     "A" => { let _ = proxy.send_event(Evento::Barra("tab:search".into())); }
@@ -3433,6 +3459,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let t = &pestanas[activa];
                 // SAFETY (GoBack, GoForward, Stop): mismo hilo que creó el WebView.
                 match m.as_str() {
+                    s if s.starts_with("shortcut:") => {
+                        let accion = &s[9..];
+                        if let Some(destino) = destino_atajo(accion, activa, pestanas.len()) {
+                            activa = destino;
+                            if let Some(grupo) = pestanas[activa].grupo
+                                && let Some(g) = grupos.iter_mut().find(|g| g.id == grupo) {
+                                if g.contraido { g.contraido = false; guardar_grupos(&grupos); }
+                            }
+                            guardar_sesion = true;
+                        } else if matches!(accion, "atras" | "adelante" | "recargar") {
+                            let _ = proxy.send_event(Evento::Barra(accion.to_string()));
+                        }
+                    }
                     "find:open" => {
                         let id = pestanas[activa].id;
                         if buscar_en == Some(id) && popup.as_ref().is_some_and(|(_,tipo)| *tipo == "find") {
@@ -4790,6 +4829,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn atajos_recorridos_y_numeros_respetan_limites() {
+        assert_eq!(destino_atajo("siguiente", 2, 3), Some(0));
+        assert_eq!(destino_atajo("anterior", 0, 3), Some(2));
+        assert_eq!(destino_atajo("numero:2", 0, 3), Some(1));
+        assert_eq!(destino_atajo("numero:9", 0, 3), Some(2));
+        assert_eq!(destino_atajo("numero:8", 0, 3), None);
+        assert_eq!(destino_atajo("siguiente", 0, 0), None);
+        assert_eq!(destino_atajo("desconocido", 0, 3), None);
+    }
 
     #[test]
     fn barra_personalizada_rechaza_duplicados_y_conserva_ajustes() {
