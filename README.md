@@ -26,13 +26,13 @@
 
 ## Descargar
 
-La versión **0.1.7** presenta la marca Mazatl. Los instaladores conservan sus nombres de paquete para que la actualización desde Navegador 0.1.6 continúe usando el canal existente. Descarga desde [GitHub Releases](https://github.com/Sinhuetl26/navegador/releases/latest).
+Mazatl **0.1.8** presenta la marca en la aplicación y en el icono de la barra de tareas. Descarga desde [GitHub Releases](https://github.com/Sinhuetl26/navegador/releases/latest).
 
 | Paquete | Uso |
 | --- | --- |
-| `Navegador-Setup-0.1.7.exe` | Instalación recomendada con Inno Setup |
-| `Navegador-WiX-Setup-0.1.7.exe` | Instalador alternativo con WiX |
-| `Navegador-0.1.7.msi` | Paquete MSI para instalación directa |
+| `Navegador-Setup-0.1.8.exe` | Instalación recomendada con Inno Setup |
+| `Navegador-WiX-Setup-0.1.8.exe` | Instalador alternativo con WiX |
+| `Navegador-0.1.8.msi` | Paquete MSI para instalación directa |
 
 Los archivos `.sha256` se publican junto a los instaladores. WebView2 Runtime es necesario para ejecutar la aplicación.
 

@@ -6,7 +6,7 @@ Mazatl es un navegador de escritorio para Windows, escrito en Rust y basado en M
 
 ## Descargar
 
-Mazatl **0.1.7** se distribuye desde [GitHub Releases](https://github.com/Sinhuetl26/navegador/releases/tag/v0.1.7). El instalador mantiene el nombre de archivo Navegador para conservar el canal de actualizaciones. Cada instalador incluye un archivo `.sha256` para verificarlo.
+Mazatl **0.1.8** se distribuye desde [GitHub Releases](https://github.com/Sinhuetl26/navegador/releases/tag/v0.1.8). El instalador mantiene el nombre de archivo Navegador para conservar el canal de actualizaciones. Cada instalador incluye un archivo `.sha256` para verificarlo.
 
 ## Funciones
 

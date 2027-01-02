@@ -1,5 +1,9 @@
 # Notas de versión
 
+## 0.1.8
+
+- Corregido el icono de la ventana y de la barra de tareas para que muestre el venado de Mazatl en lugar del símbolo anterior.
+
 ## 0.1.7
 
 - La aplicación adopta el nombre Mazatl, un símbolo original de venado y la frase «Una web ligera, a tu manera».

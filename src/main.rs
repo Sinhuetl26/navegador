@@ -2690,25 +2690,74 @@ fn cadena_js(texto: &str) -> String {
     salida
 }
 
+fn punto_en_poligono(x: f32, y: f32, puntos: &[(f32, f32)]) -> bool {
+    let mut dentro = false;
+    let mut anterior = puntos.len() - 1;
+    for actual in 0..puntos.len() {
+        let (xi, yi) = puntos[actual];
+        let (xj, yj) = puntos[anterior];
+        if (yi > y) != (yj > y)
+            && x < (xj - xi) * (y - yi) / (yj - yi) + xi
+        {
+            dentro = !dentro;
+        }
+        anterior = actual;
+    }
+    dentro
+}
+
 fn icono_ventana() -> Result<Icon, Box<dyn std::error::Error>> {
     const LADO: u32 = 32;
+    const FONDO: [u8; 4] = [32, 37, 49, 255];
+    const AZUL: [u8; 4] = [131, 183, 255, 255];
+    const GRIS: [u8; 4] = [199, 208, 223, 255];
+    const CARA: [(f32, f32); 14] = [
+        (13.0, 13.0), (19.0, 27.0), (28.0, 33.0), (32.0, 43.0),
+        (36.0, 33.0), (45.0, 27.0), (51.0, 13.0), (44.0, 21.0),
+        (39.0, 22.0), (35.0, 30.0), (32.0, 33.0), (29.0, 30.0),
+        (25.0, 22.0), (20.0, 21.0),
+    ];
+    const ASTA_IZQUIERDA: [(f32, f32); 5] = [
+        (13.0, 13.0), (17.0, 23.0), (11.0, 19.0), (8.0, 12.0), (14.0, 17.0),
+    ];
+    const ASTA_DERECHA: [(f32, f32); 5] = [
+        (51.0, 13.0), (47.0, 23.0), (53.0, 19.0), (56.0, 12.0), (50.0, 17.0),
+    ];
+    const MEJILLA_IZQUIERDA: [(f32, f32); 4] = [
+        (15.0, 29.0), (25.0, 32.0), (29.0, 39.0), (20.0, 36.0),
+    ];
+    const MEJILLA_DERECHA: [(f32, f32); 4] = [
+        (49.0, 29.0), (39.0, 32.0), (35.0, 39.0), (44.0, 36.0),
+    ];
+    const NARIZ: [(f32, f32); 4] = [(27.0, 38.0), (32.0, 51.0), (37.0, 38.0), (32.0, 43.0)];
+    const OJO_IZQUIERDO: [(f32, f32); 3] = [(26.0, 36.0), (30.0, 39.0), (26.0, 38.0)];
+    const OJO_DERECHO: [(f32, f32); 3] = [(38.0, 36.0), (34.0, 39.0), (38.0, 38.0)];
     let mut rgba = Vec::with_capacity((LADO * LADO * 4) as usize);
     for y in 0..LADO {
         for x in 0..LADO {
-            let dx = x as f32 - 15.5;
-            let dy = y as f32 - 15.5;
-            let radio = (dx * dx + dy * dy).sqrt();
-            let dentro = radio <= 14.0;
-            let linea = dentro
-                && (dx.abs() < 1.0
-                    || (dy.abs() < 1.0 && radio < 13.0)
-                    || ((dx.abs() - 6.0).abs() < 1.0 && radio < 12.0));
-            let color = if !dentro {
+            let x = (x as f32 + 0.5) * 2.0;
+            let y = (y as f32 + 0.5) * 2.0;
+            let dx = (x - 32.0).abs();
+            let dy = (y - 32.0).abs();
+            let esquina = (dx - 16.0).max(0.0).powi(2) + (dy - 16.0).max(0.0).powi(2);
+            let fondo = dx <= 16.0 && dy <= 16.0 && esquina <= 16.0 * 16.0;
+            let cara = punto_en_poligono(x, y, &CARA)
+                || punto_en_poligono(x, y, &ASTA_IZQUIERDA)
+                || punto_en_poligono(x, y, &ASTA_DERECHA);
+            let mejilla = punto_en_poligono(x, y, &MEJILLA_IZQUIERDA)
+                || punto_en_poligono(x, y, &MEJILLA_DERECHA);
+            let ojo = punto_en_poligono(x, y, &OJO_IZQUIERDO)
+                || punto_en_poligono(x, y, &OJO_DERECHO);
+            let color = if !fondo {
                 [0, 0, 0, 0]
-            } else if linea {
-                [245, 248, 255, 255]
+            } else if ojo {
+                FONDO
+            } else if punto_en_poligono(x, y, &NARIZ) {
+                GRIS
+            } else if mejilla || cara {
+                AZUL
             } else {
-                [201, 126, 42, 255]
+                FONDO
             };
             rgba.extend_from_slice(&color);
         }

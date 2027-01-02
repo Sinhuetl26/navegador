@@ -4,7 +4,7 @@ El objetivo es un navegador de escritorio para Windows con pestañas tradicional
 
 ## Estado
 
-La versión [0.1.7](https://github.com/Sinhuetl26/navegador/releases/tag/v0.1.7) presenta la identidad Mazatl. Los cambios se documentan en [CHANGELOG.md](CHANGELOG.md).
+La versión [0.1.8](https://github.com/Sinhuetl26/navegador/releases/tag/v0.1.8) presenta la identidad Mazatl. Los cambios se documentan en [CHANGELOG.md](CHANGELOG.md).
 
 | Área | Seguimiento |
 | --- | --- |
